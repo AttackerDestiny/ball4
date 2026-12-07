@@ -20,6 +20,7 @@ local function fixture(role,application)
  function tab:Paragraph(c)return {ParagraphFrame=frame(),config=c}end
  function tab:Button(c)return {ButtonFrame=frame(),config=c}end
  function tab:Toggle(c)return {ToggleFrame=frame(),config=c,Set=function()end}end
+ function tab:Slider(c)return {SliderFrame=frame(),config=c,Set=function(self,value)self.config.Value.Default=value;self.config.Callback(value)end}end
  function tab:Dropdown(c)
   local v={DropdownFrame=frame(),UIElements={Dropdown={}},config=c}
   function v:Refresh(values)self.values=values end
@@ -54,7 +55,7 @@ test('nectar dropdown refreshes compatible fields and persists selection',functi
  local f=fixture();f.ui:open();f.ui:selectPage('nectar');f.ui.controls.nectarType.config.Callback('Invigorating');assert(f.ctx.config.nectarSaving.nectar=='Invigorating');assert(f.ctx.config.nectarSaving.field=='Clover Field');assert(f.ui.controls.field.values[1]=='Clover Field');assert(f.ctx.saves==1)
 end)
 test('combat, harvest and frame controls store values rather than cycling',function()
- local f=fixture();f.ui:open();f.ui:selectPage('combat');f.ui:selectPage('nectar');f.ui:selectPage('performance');f.ui.controls.mode.config.Callback('Walk in field');f.ui.controls.harvest.config.Callback('Full growth only');f.ui.controls.fps.config.Callback('20 FPS');assert(f.ctx.config.killMode=='walk'and f.ctx.config.nectarSaving.harvest=='full'and f.ctx.config.fpsLimit==20)
+ local f=fixture();f.ui:open();f.ui:selectPage('combat');f.ui:selectPage('nectar');f.ui:selectPage('performance');f.ui.controls.mode.config.Callback('Walk in field');f.ui.controls.harvestTime.config.Callback(false);f.ui.controls.fps.config.Callback('20 FPS');assert(f.ctx.config.killMode=='walk'and f.ctx.config.nectarSaving.harvest=='full'and f.ctx.config.fpsLimit==20)
 end)
 test('run and quality switches map directly to existing runtime settings',function()
  local f=fixture();f.ui:open();f.ui:selectPage('performance');f.ui.controls.running.config.Callback(false);f.ui.controls.quality.config.Callback(false);assert(f.ctx.config.pauseHopping and f.ctx.config.lowQuality==false and f.perf.value==false)
@@ -113,3 +114,14 @@ test('unified reset uses its active Main runtime and handles an unconnected prof
  local searcher=fixture('searcher');searcher.ui:open();assert(not searcher.ui.controls.resetSession)
 end)
 print('Passed '..n..' premium interface checks')
+
+test('Atlas preset and sliders update nectar and mode visibility',function()
+ local f=fixture();f.ui:open();f.ui:selectPage('nectar')
+ f.ui.controls.nectarPreset.config.Callback('Red')
+ local c=f.ctx.config.nectarSaving
+ assert(c.priorities.Invigorating==1 and c.minimumHours.Invigorating==18 and c.minimumHours.Comforting==10)
+ f.ui.controls.harvestPercent.config.Callback(72);assert(c.harvestPercent==72)
+ f.ui.controls.planterMethod.config.Callback('Manual')
+ assert(f.ui.controls.slotPlanter.DropdownFrame.UIElements.Main.Visible)
+ assert(not f.ui.controls.nectarPreset.DropdownFrame.UIElements.Main.Visible)
+end)

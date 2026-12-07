@@ -18590,7 +18590,7 @@ local function labelFor(map,value,fallback)
     return fallback
 end
 local function element(control)
-    return control and (control.ParagraphFrame or control.DropdownFrame or control.ToggleFrame or control.ButtonFrame)
+    return control and (control.SliderFrame or control.ParagraphFrame or control.DropdownFrame or control.ToggleFrame or control.ButtonFrame)
 end
 local function change(control,title,description)
     local frame=element(control)
@@ -18758,6 +18758,10 @@ function Options.new(ctx,hud,nectar,performance,ui)
             self.controls[key]=touch(parent:Dropdown({Title=title,Desc=desc,Values=values,Value=value,Multi=multi==true,AllowNone=false,SearchBarEnabled=#values>5,MenuWidth=250,Callback=callback(fn)}))
             return self.controls[key]
         end
+        local function slider(parent,key,title,desc,minimum,maximum,value,fn)
+            self.controls[key]=touch(parent:Slider({Title=title,Desc=desc,Step=1,Value={Min=minimum,Max=maximum,Default=tonumber(value)or minimum},Callback=callback(function(number)fn(tonumber(number))end)}))
+            return self.controls[key]
+        end
         if room then
             self.pageBuilders.room=function()
                 room:Section({Title='ONE ROOM. ONE FLEET.',TextSize=12,TextTransparency=.4})
@@ -18856,22 +18860,56 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 card(mondo,'mondoNote','Mondo behavior','Flame Fuel is faced and dug with the equipped collector. Dark flame conversion still requires Dark Scythe.')
             end
             self.pageBuilders.nectar=function()
-                garden:Section({Title='YOUR NECTAR ROUTINE',TextSize=12,TextTransparency=.4})
+                garden:Section({Title='PLANTERS',TextSize=12,TextTransparency=.4})
                 local config=ctx.config.nectarSaving
-                toggle(garden,'nectar','Maintain nectar','Manage selected planters using the chosen method.',config.enabled,function(value)
+                local updatePlanterVisibility
+                toggle(garden,'nectar','Auto Planters','Manage the selected planter routine.',config.enabled,function(value)
                     config.enabled=value;if ctx.nectar then ctx.nectar.nextCheck=0 end
                 end)
-                dropdown(garden,'planterMethod','Planter method','Nectar priorities, three manual slots, or five rotating cycles.',{'Nectar','Manual','Cycles'},config.method or 'Nectar',function(value)config.method=value end)
+                dropdown(garden,'planterMethod','Method','Choose Nectar, Manual or Cycles.',{'Nectar','Manual','Cycles'},config.method or 'Nectar',function(value)config.method=value;if updatePlanterVisibility then updatePlanterVisibility()end end)
                 dropdown(garden,'nectarPriorities','Nectar priorities','Selected nectars are checked in this order.',nectar.names,config.nectars or {config.nectar},function(value)config.nectars=type(value)=='table'and value or {value}end,true)
-                dropdown(garden,'harvestHours','Harvest hours','Elapsed growing time before harvesting.',{'1','2','4','8','12','24'},tostring(config.harvestHours or 2),function(value)config.harvestHours=tonumber(value)end)
-                dropdown(garden,'harvestPercent','Harvest growth','Growth threshold for percentage harvesting.',{'25','50','75','100'},tostring(config.harvestPercent or 100),function(value)config.harvestPercent=tonumber(value)end)
-                toggle(garden,'planterSmoking','Keep smoking planters','Wait before harvesting a smoking planter.',config.ignoreSmoking==true,function(value)config.ignoreSmoking=value end)
+                local function updateHarvest()
+                    config.autoHarvest=config.harvestPercentage or config.harvestTime
+                    config.harvest=config.harvestPercentage and (config.harvestTime and 'either'or 'full')or 'time'
+                end
+                if config.harvestPercentage==nil then config.harvestPercentage=config.harvest~='time' end
+                if config.harvestTime==nil then config.harvestTime=config.harvest~='full' end
+                toggle(garden,'harvestPercentage','Harvest At Percentage','',config.harvestPercentage,function(value)config.harvestPercentage=value;updateHarvest()end)
+                slider(garden,'harvestPercent','Harvest At','Percentage growth.',1,100,config.harvestPercent or 100,function(value)config.harvestPercent=value end)
+                toggle(garden,'harvestTime','Harvest After Time','',config.harvestTime,function(value)config.harvestTime=value;updateHarvest()end)
+                slider(garden,'harvestHours','Time To Harvest (hours)','',1,6,config.harvestHours or 2,function(value)config.harvestHours=value end)
+                toggle(garden,'planterSmoking',"Don't Harvest Smoking",'Wait before harvesting a smoking planter.',config.ignoreSmoking==true,function(value)config.ignoreSmoking=value end)
                 toggle(garden,'planterRotation','Rotate nectar fields','Alternate compatible fields after confirmed harvests.',config.rotateFields==true,function(value)config.rotateFields=value end)
                 config.minimumHours=config.minimumHours or {}
                 config.priorities=config.priorities or {}
+                local presets={Blue={'Comforting','Motivating','Satisfying','Refreshing','Invigorating'},Red={'Invigorating','Refreshing','Motivating','Satisfying','Comforting'},White={'Satisfying','Motivating','Refreshing','Comforting','Invigorating'}}
+                dropdown(garden,'nectarPreset','Preset','Apply Atlas nectar priorities and minimum hours.',{'Blue','Red','White','Custom'},config.preset or 'Custom',function(value)
+                    config.preset=value
+                    if not presets[value]then return end
+                    config.nectars={}
+                    self.adjusting=true
+                    for index,name in ipairs(presets[value])do
+                        config.nectars[index]=name
+                        config.priorities[name]=index
+                        config.minimumHours[name]=index<4 and 18 or index==4 and 15 or 10
+                        self.controls['nectarPriority'..name]:Set(index)
+                        self.controls['nectarMinimum'..name]:Set(config.minimumHours[name])
+                        self.controls['farmNectar'..name]:Set(true)
+                    end
+                    self.controls.nectarPriorities:Select(config.nectars)
+                    self.adjusting=false
+                end)
                 for _,name in ipairs(nectar.names)do
-                    dropdown(garden,'nectarPriority'..name,name..' priority','Lower numbers are checked first.',{'1','2','3','4','5'},tostring(config.priorities[name]or 3),function(value)config.priorities[name]=tonumber(value)end)
-                    dropdown(garden,'nectarMinimum'..name,name..' minimum hours','Maintain this many hours of nectar.',{'0','4','8','12','16','20','24'},tostring(config.minimumHours[name]or 16),function(value)config.minimumHours[name]=tonumber(value)end)
+                    local selected=false
+                    for _,value in ipairs(config.nectars or {config.nectar})do if value==name then selected=true end end
+                    toggle(garden,'farmNectar'..name,'Farm '..name..' Nectar','',selected,function(enabled)
+                        local names={}
+                        for _,value in ipairs(config.nectars or {config.nectar})do if value~=name then names[#names+1]=value end end
+                        if enabled then names[#names+1]=name end
+                        config.nectars=names;config.preset='Custom'
+                    end)
+                    slider(garden,'nectarPriority'..name,name..' Priority','Priority 1 is more important.',1,5,config.priorities[name]or 3,function(value)config.priorities[name]=value;config.preset='Custom' end)
+                    slider(garden,'nectarMinimum'..name,name..' Minimum (hours)','',1,24,config.minimumHours[name]or 16,function(value)config.minimumHours[name]=value;config.preset='Custom' end)
                 end
                 local allFields={}
                 for _,list in pairs(nectar.fields)do for _,name in ipairs(list)do allFields[#allFields+1]=name end end
@@ -18879,7 +18917,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 dropdown(garden,'planterBlacklist','Excluded fields','Skip these fields when choosing nectar destinations.',allFields,config.blacklistedFields or {},function(value)config.blacklistedFields=type(value)=='table'and value or {value}end,true)
                 config.slots=config.slots or {}
                 config.cycles=config.cycles or {}
-                local editingGroup='Manual'
+                local editingGroup=config.method=='Cycles'and 'Cycle 1'or 'Manual'
                 local editingIndex=1
                 local function editingSlot()
                     local slots=config.slots
@@ -18896,7 +18934,11 @@ function Options.new(ctx,hud,nectar,performance,ui)
                     self.adjusting=true
                     self.controls.slotPlanter:Select(slot.planter)
                     self.controls.slotField:Select(slot.field)
-                    self.controls.slotHours:Select(tostring(slot.harvestHours or 2))
+                    self.controls.slotHours:Set(slot.harvestHours or 2)
+                    self.controls.slotPercent:Set(slot.harvestPercent or 100)
+                    self.controls.slotSmoking:Set(slot.ignoreSmoking==true)
+                    self.controls.slotPercentage:Set((slot.harvest or config.harvest)~='time')
+                    self.controls.slotTime:Set((slot.harvest or config.harvest)~='full')
                     self.controls.slotPlant:Set(slot.autoPlant~=false)
                     self.controls.slotHarvest:Set(slot.autoHarvest~=false)
                     self.adjusting=false
@@ -18907,10 +18949,23 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 local choices={'None'};for _,name in ipairs(nectar.planters)do choices[#choices+1]=name end
                 dropdown(garden,'slotPlanter','Slot planter','Planter type for the selected slot.',choices,slot.planter,function(value)editingSlot().planter=value end)
                 dropdown(garden,'slotField','Slot field','Destination for the selected slot.',allFields,slot.field,function(value)editingSlot().field=value end)
-                dropdown(garden,'slotHours','Slot harvest hours','Growing time before harvesting this slot.',{'1','2','4','8','12','24'},tostring(slot.harvestHours or 2),function(value)editingSlot().harvestHours=tonumber(value)end)
+                slider(garden,'slotHours','Time To Harvest (hours)','Selected planter slot.',1,16,slot.harvestHours or 2,function(value)editingSlot().harvestHours=value end)
+                slider(garden,'slotPercent','Harvest At','Selected planter percentage growth.',1,100,slot.harvestPercent or 100,function(value)editingSlot().harvestPercent=value end)
+                toggle(garden,'slotSmoking',"Don't Harvest Smoking",'Selected planter slot.',slot.ignoreSmoking==true,function(value)editingSlot().ignoreSmoking=value end)
+                local function slotHarvestMode(percentage,enabled)
+                    local value=editingSlot()
+                    local mode=value.harvest or config.harvest or 'either'
+                    local usePercentage=mode~='time'
+                    local useTime=mode~='full'
+                    if percentage then usePercentage=enabled else useTime=enabled end
+                    value.autoHarvest=usePercentage or useTime
+                    value.harvest=usePercentage and (useTime and 'either'or 'full')or 'time'
+                end
+                toggle(garden,'slotPercentage','Harvest At Percentage','Selected planter slot.',(slot.harvest or config.harvest)~='time',function(value)slotHarvestMode(true,value)end)
+                toggle(garden,'slotTime','Harvest After Time','Selected planter slot.',(slot.harvest or config.harvest)~='full',function(value)slotHarvestMode(false,value)end)
                 toggle(garden,'slotPlant','Slot auto plant','Place this planter when absent.',slot.autoPlant~=false,function(value)editingSlot().autoPlant=value end)
                 toggle(garden,'slotHarvest','Slot auto harvest','Harvest this planter when due.',slot.autoHarvest~=false,function(value)editingSlot().autoHarvest=value end)
-                dropdown(garden,'cycleHours','Cycle hours','Advance to the next of five cycles after this interval.',{'1','2','4','8','12','24'},tostring(config.cycleHours or 2),function(value)config.cycleHours=tonumber(value)end)
+                slider(garden,'cycleHours','Cycle Time To Harvest (hours)','',1,6,config.cycleHours or 2,function(value)config.cycleHours=value end)
                 dropdown(garden,'nectarType','Nectar','Choose the nectar to preserve.',nectar.names,config.nectar,function(value)
                     local fields=nectar.fields[value]
                     if not fields then return end
@@ -18928,9 +18983,31 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 dropdown(garden,'field','Field','Only fields that give your selected nectar are shown.',nectar.fields[config.nectar],config.field,function(value)
                     config.field=ui.pick(value,nectar.fields[config.nectar],config.field)
                 end)
-                dropdown(garden,'harvest','Harvest when','The planter is replanted after a confirmed harvest.',{'2 hours or full growth','Every 2 hours','Full growth only'},labelFor(HARVEST,config.harvest,'2 hours or full growth'),function(value)
-                    if HARVEST[value]then config.harvest=HARVEST[value]end
-                end)
+                local nectarKeys={'nectarPriorities','harvestHours','harvestPercent','planterSmoking','planterRotation','nectarPreset','planterBlacklist','nectarType','planter','field','harvestPercentage','harvestTime'}
+                for _,name in ipairs(nectar.names)do
+                    nectarKeys[#nectarKeys+1]='farmNectar'..name
+                    nectarKeys[#nectarKeys+1]='nectarPriority'..name
+                    nectarKeys[#nectarKeys+1]='nectarMinimum'..name
+                end
+                local slotKeys={'slotGroup','slotIndex','slotPlanter','slotField','slotHours','slotPlant','slotHarvest','slotPercent','slotSmoking','slotPercentage','slotTime'}
+                local function visible(keys,enabled)
+                    for _,key in ipairs(keys)do
+                        local frame=element(self.controls[key])
+                        if frame and frame.UIElements and frame.UIElements.Main then frame.UIElements.Main.Visible=enabled end
+                    end
+                end
+                updatePlanterVisibility=function()
+                    local method=config.method or 'Nectar'
+                    visible(nectarKeys,method=='Nectar')
+                    visible(slotKeys,method~='Nectar')
+                    visible({'cycleHours'},method=='Cycles')
+                    editingGroup=method=='Cycles'and 'Cycle 1'or 'Manual'
+                    self.adjusting=true
+                    self.controls.slotGroup:Select(editingGroup)
+                    self.adjusting=false
+                    showSlot()
+                end
+                updatePlanterVisibility()
                 card(garden,'nectarStatus','Garden status','Waiting for the next check.')
             end
         end
