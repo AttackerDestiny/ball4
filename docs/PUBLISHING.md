@@ -15,3 +15,11 @@ python3 tools/supabase_admin.py deploy --project-ref wzmtrhfcogpxiekknvjk --migr
 ```
 
 Discovery now counts destinations eligible for the requesting account, rather than every cached server. A pool filled with five-player servers no longer blocks a room configured below five players. Population exhaustion restarts the ascending server list, and full caches make space for the new page. Existing discovery leases and throttling still apply. This backend update takes effect on the next allocation; loader republishing is unnecessary.
+
+If allocation repeatedly returns the previous server while the UI says the pool is empty, apply the follow-up migration:
+
+```sh
+python3 tools/supabase_admin.py deploy --project-ref wzmtrhfcogpxiekknvjk --migration 202612060001_previous_destination.sql
+```
+
+Prepared reservations now obey the previous-server exclusion used for fresh candidates. An unused previous reservation is retired so allocation can choose another destination. The updated Searcher also explicitly rejects a repeated assignment and displays a recovery status. Existing departure handoffs and reservations belonging to other accounts are preserved.

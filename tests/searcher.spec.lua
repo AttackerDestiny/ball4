@@ -12,7 +12,7 @@ local function scenario(options)
     function ctx:alive() return self.active end
     function ctx:id() return "request" end
     function ctx:now() return 1000 + now end
-    function ctx:resume() return {} end
+    function ctx:resume() return options.resume or {} end
     function ctx:readyForTeleport() return true end
     function ctx:setStatus(state, detail) self.state, self.detail = state, detail end
     function ctx:wait(delay) coroutine.yield(delay or 0); return self.active end
@@ -170,6 +170,18 @@ test("departure cancellation keeps recovering after its destination expires", fu
         elseif call.operation == "cancel_depart" then cancellations = cancellations + 1 end
     end
     assert(allocations == 2 and cancellations == 3 and #hops == 2)
+end)
+
+test("a returned previous server is explicitly retired instead of appearing as an empty pool", function()
+    local calls, hops = scenario({resume = {previousJobId = "previous"}, rpc = function(operation, args, count, _, ctx)
+        if operation == "allocate" and count == 1 then
+            return {ok = true, jobId = "previous", token = "old-lease", reservationToken = "current-lease", expiresAt = 1120}
+        elseif operation == "allocate" and count == 2 then
+            assert(args.failedJobId == "previous" and args.previousJobId == "previous")
+            assert(ctx.state == "RECOVERING" and ctx.detail:find("repeated server", 1, true))
+        end
+    end})
+    assert(#calls == 2 and #hops == 1 and hops[1].destination == "next")
 end)
 
 print("Passed " .. count .. " searcher behavior tests")

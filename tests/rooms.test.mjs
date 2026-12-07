@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile}from'node:fs/promises';import{randomUUID}from'node:crypto';import{PGlite}from'@electric-sql/pglite';
-async function fixture(){const db=new PGlite();await db.exec('create role anon;create role authenticated;');for(const name of ['202611270001_vichop.sql','202611270002_durable_outcome_receipts.sql','202611270003_auto_enrollment.sql','202611270004_rooms.sql','202611270005_room_settings_sync.sql','202611270006_room_pause_rpc.sql','202612050001_eligible_discovery.sql'])await db.exec(await readFile(new URL('../supabase/migrations/'+name,import.meta.url),'utf8'));const setup='setup-key-'.repeat(8);for(const role of ['searcher','killer'])await db.query("insert into vichop.installations(role,key_hash) values($1,encode(sha256(convert_to($2,'UTF8')),'hex'))",[role,setup+role]);const join=async(role,room,token=randomUUID()+randomUUID(),id=randomUUID())=>({token,result:(await db.query('select public.vichop_join_room($1,$2,$3,$4,$5,$6,$7) result',[setup+role,role,id,'123456',token,room,role])).rows[0].result,id});const rpc=async(token,op,args={})=>(await db.query('select public.vichop_rpc($1,$2,$3::jsonb) result',[token,op,JSON.stringify(args)])).rows[0].result;const room=async(token,args={})=>(await db.query('select public.vichop_room($1,$2::jsonb) result',[token,JSON.stringify(args)])).rows[0].result;return{db,join,rpc,room};}
+async function fixture(){const db=new PGlite();await db.exec('create role anon;create role authenticated;');for(const name of ['202611270001_vichop.sql','202611270002_durable_outcome_receipts.sql','202611270003_auto_enrollment.sql','202611270004_rooms.sql','202611270005_room_settings_sync.sql','202611270006_room_pause_rpc.sql','202612050001_eligible_discovery.sql','202612060001_previous_destination.sql'])await db.exec(await readFile(new URL('../supabase/migrations/'+name,import.meta.url),'utf8'));const setup='setup-key-'.repeat(8);for(const role of ['searcher','killer'])await db.query("insert into vichop.installations(role,key_hash) values($1,encode(sha256(convert_to($2,'UTF8')),'hex'))",[role,setup+role]);const join=async(role,room,token=randomUUID()+randomUUID(),id=randomUUID())=>({token,result:(await db.query('select public.vichop_join_room($1,$2,$3,$4,$5,$6,$7) result',[setup+role,role,id,'123456',token,room,role])).rows[0].result,id});const rpc=async(token,op,args={})=>(await db.query('select public.vichop_rpc($1,$2,$3::jsonb) result',[token,op,JSON.stringify(args)])).rows[0].result;const room=async(token,args={})=>(await db.query('select public.vichop_room($1,$2::jsonb) result',[token,JSON.stringify(args)])).rows[0].result;return{db,join,rpc,room};}
 test('room enrollment is normalized and identities cannot change rooms',async()=>{const f=await fixture();try{const a=await f.join('searcher','  My Room  '),b=await f.join('killer','my room');assert(a.result.ok);assert.equal(a.result.roomId,b.result.roomId);assert.equal((await f.join('searcher','other',a.token,a.id)).result.error,'identity_belongs_to_other_room');assert.equal((await f.join('searcher','!')).result.error,'invalid_room_key');}finally{await f.db.close()}});
 test('finds and online peers are isolated between rooms',async()=>{const f=await fixture();try{const s=await f.join('searcher','room a'),a=await f.join('killer','room a'),b=await f.join('killer','room b');const job=randomUUID();const allocation=await f.rpc(s.token,'allocate',{jobId:job,requestId:randomUUID()});const pub=await f.rpc(s.token,'publish',{jobId:job,reservationToken:allocation.reservationToken,level:12,hold:true,requestId:randomUUID()});assert(pub.ok);assert.equal((await f.rpc(b.token,'claim',{requestId:randomUUID()})).jobId,null);const claim=await f.rpc(a.token,'claim',{requestId:randomUUID()});assert.equal(claim.eventId,pub.eventId);assert((await f.room(s.token)).peers.every(p=>p.name!=='other'));assert.equal((await f.room(b.token)).peers.length,1);await f.room(a.token,{jobId:job,state:'FIGHTING'});assert((await f.room(s.token,{eventId:pub.eventId})).arrived);}finally{await f.db.close()}});
 test('only Main can share search settings and malformed settings are refused',async()=>{const f=await fixture();try{const a=await f.join('killer','shared room'),s=await f.join('searcher','shared room');const settings={minLevel:3,maxLevel:15,onlyGifted:true,maxInServer:4,hopDelay:5,paused:true,windy:{},sprout:{},mondo:{}};assert((await f.room(a.token,{settings})).ok);assert.deepEqual((await f.room(s.token)).settings,settings);assert.equal((await f.room(s.token,{settings})).error,'forbidden');assert((await f.room(a.token,{settings:{...settings,minLevel:20,maxLevel:1}})).ok===false);await f.db.exec('set role anon');await assert.rejects(f.db.query('select * from vichop.rooms'),/permission denied/);}finally{await f.db.close()}});
@@ -55,3 +55,40 @@ for (const blockedBy of ['visits', 'reservations', 'expired']) {
     } finally { await f.db.close(); }
   });
 }
+
+for (const skipCurrent of [false, true]) {
+  test(`previous prepared server is released and replaced (skipCurrent=${skipCurrent})`, async () => {
+    const f = await fixture();
+    try {
+      const s = await f.join('searcher', 'previous room');
+      const previous = randomUUID(), current = randomUUID(), destination = randomUUID();
+      await f.db.query("insert into vichop.reservations(job_id,device_id,expires_at) values($1,$2,clock_timestamp()+interval '120 seconds')", [previous, s.result.deviceId]);
+      await f.db.query('insert into vichop.candidates values($1,2,6,clock_timestamp())', [destination]);
+      const args = {jobId: current, previousJobId: previous, skipCurrent, requestId: randomUUID()};
+      const allocation = await f.rpc(s.token, 'allocate', args);
+      assert(allocation.ok);
+      assert.equal(allocation.jobId, destination);
+      assert.equal(allocation.currentAccepted, !skipCurrent);
+      assert.equal((await f.db.query('select count(*)::integer n from vichop.reservations where job_id=$1', [previous])).rows[0].n, 0);
+      assert.equal((await f.rpc(s.token, 'allocate', args)).token, allocation.token);
+      assert.equal((await f.rpc(s.token, 'allocate', {...args, requestId: randomUUID(), reservationToken: allocation.reservationToken})).jobId, destination);
+    } finally { await f.db.close(); }
+  });
+}
+
+test('previous destination cleanup preserves other devices and departure handoffs', async () => {
+  const f = await fixture();
+  try {
+    const s = await f.join('searcher', 'previous room'), other = await f.join('searcher', 'other room');
+    const previous = randomUUID(), current = randomUUID();
+    await f.db.query("insert into vichop.reservations(job_id,device_id,expires_at) values($1,$2,clock_timestamp()+interval '120 seconds')", [previous, other.result.deviceId]);
+    await f.rpc(s.token, 'allocate', {jobId: current, previousJobId: previous, requestId: randomUUID()});
+    assert.equal((await f.db.query('select device_id from vichop.reservations where job_id=$1', [previous])).rows[0].device_id, other.result.deviceId);
+    await f.db.query('update vichop.reservations set device_id=$2,departing=true where job_id=$1', [previous, s.result.deviceId]);
+    const result = await f.rpc(s.token, 'allocate', {jobId: current, previousJobId: previous, skipCurrent: true, requestId: randomUUID()});
+    assert.equal(result.jobId, null);
+    assert.equal((await f.db.query('select departing from vichop.reservations where job_id=$1', [previous])).rows[0].departing, true);
+    await f.db.exec(await readFile(new URL('../supabase/migrations/202612060001_previous_destination.sql', import.meta.url), 'utf8'));
+    assert((await f.rpc(s.token, 'hello')).ok);
+  } finally { await f.db.close(); }
+});

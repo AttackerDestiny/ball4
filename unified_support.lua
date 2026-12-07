@@ -19935,11 +19935,18 @@ local function prepare()
         state.preparing = false
         if result and result.ok then
             state.allocationFailures, state.failedJobId = 0, nil
+            state.allocationReason = nil
             state.currentToken = type(result.reservationToken) == "string" and result.reservationToken or nil
-            if type(result.jobId) == "string" and type(result.token) == "string"
-                and result.jobId ~= game.JobId and result.jobId ~= state.previousJobId then
-                state.nextHop = {jobId = result.jobId, token = result.token, expiresAt = result.expiresAt}
-                state.teleportAttempts = 0
+            if type(result.jobId) == "string" and type(result.token) == "string" then
+                if result.jobId ~= game.JobId and result.jobId ~= state.previousJobId then
+                    state.nextHop = {jobId = result.jobId, token = result.token, expiresAt = result.expiresAt}
+                    state.teleportAttempts = 0
+                else
+                    -- Ask the allocator to retire a destination this arrival
+                    -- cannot use, instead of silently requesting it forever.
+                    state.failedJobId = result.jobId
+                    state.allocationReason = "Skipping a repeated server · reserving another destination"
+                end
             end
             state.allocationAt = os.clock() + 1 + math.random() * 0.5
             refill(result.refill)
@@ -20087,7 +20094,11 @@ local function step()
         elseif not watcher:ready() then
             ctx:setStatus("LOADING", "Waiting for monster replication · destination prepared")
         elseif not state.eventId then
-            ctx:setStatus(state.nextHop and "SCANNING" or "PREPARING", state.nextHop and "Scanning · next server reserved" or "Waiting for shared server pool")
+            if state.allocationReason then
+                ctx:setStatus("RECOVERING", state.allocationReason)
+            else
+                ctx:setStatus(state.nextHop and "SCANNING" or "PREPARING", state.nextHop and "Scanning · next server reserved" or "Waiting for shared server pool")
+            end
         end
     end
     if hud then hud:update(ctx.state, ctx.detail, {activeSearchers = ctx.activeSearchers}) end
