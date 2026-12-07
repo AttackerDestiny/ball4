@@ -18689,6 +18689,24 @@ function Options.new(ctx,hud,nectar,performance,ui)
             card(metricGroup,'kills','0','TOTAL KILLS')
             if ctx.role~='searcher'then card(metricGroup,'stingers','0','STINGERS EARNED')end
             card(overview,'session','Session at a glance','Your run is ready.')
+            if ctx.role~='searcher' then
+                self.controls.resetSession=touch(overview:Button({
+                    Title='Reset session',Desc='Reset session kills, stingers and timer. Lifetime totals stay saved.',Icon='rotate-ccw',
+                    Callback=function()
+                        if not self.alive or not ctx:alive() or self.resetting then return end
+                        local runtime=application and application.runtime or ctx
+                        if not runtime or not runtime.resetSession then
+                            change(self.controls.resetSession,nil,'Start Main account to reset its session.')
+                            return
+                        end
+                        self.resetting=true
+                        local _,message=runtime:resetSession()
+                        self.resetting=false
+                        change(self.controls.resetSession,nil,message)
+                        self:refresh()
+                    end,
+                }))
+            end
             for _,key in ipairs({'kills','stingers'})do
                 local frame=element(self.controls[key])
                 if frame and frame.UIElements.Title then frame.UIElements.Title.TextSize=32 end
@@ -19110,6 +19128,32 @@ end
 return Search
 end)()
 
+modules["shared/session"] = (function()
+local Session = {}
+
+function Session.reset(ctx, stats)
+    if not ctx:alive() then return false, "This session is no longer active." end
+    if ctx.pendingOutcome then return false, "Finish saving the current result before resetting." end
+    if ctx.teleporting or ctx.teleportPreparing then return false, "Wait for the server transition to finish." end
+    local nextStats = {}
+    for key, value in pairs(stats) do nextStats[key] = value end
+    nextStats.sessionKills, nextStats.sessionStingers, nextStats.sessionGiftedKills = 0, 0, 0
+    nextStats.startedAt = os.time()
+    nextStats.sessionStartedAt = nextStats.startedAt
+    nextStats.sessionId, nextStats.updatedAt = ctx:id(), nextStats.startedAt
+    nextStats.lastResult = "Session reset"
+    -- Save before updating the shared table used by the controller and HUD.
+    -- Keep lifetime totals and countedEvents so old receipts stay counted.
+    if not ctx:writeJson("vichop_stats.json", nextStats) then
+        return false, "Could not save the reset. Session counters are unchanged."
+    end
+    for key, value in pairs(nextStats) do stats[key] = value end
+    return true, "Session reset · lifetime totals kept."
+end
+
+return Session
+end)()
+
 modules["shared/solo"] = (function()
 -- Optional Main search uses the same allocation/discovery leases as a Searcher.
 local Solo={}
@@ -19412,6 +19456,11 @@ modules["shared/options"].new(ctx, hud, modules["shared/nectar"], performance, {
 local function saveStats()
     stats.updatedAt = os.time()
     return ctx:writeJson("vichop_stats.json", stats)
+end
+function ctx:resetSession()
+    local ok, message = modules["shared/session"].reset(self, stats)
+    if ok then hud:update(self.state, self.detail, stats) end
+    return ok, message
 end
 ctx.onStatus = function(state, detail)
     stats.activeSearchers = ctx.activeSearchers

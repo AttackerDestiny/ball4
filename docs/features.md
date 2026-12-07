@@ -54,3 +54,7 @@ A fresh Arceus direct-approach test moved from 59 studs away, fired exactly one 
 The interface now builds only the selected page, yields between controls, and caches completed pages. Connection recovery checks error events and the visible native ErrorPrompt without relying on its language. Rejoin bypasses character/loading gates while preserving retry backoff, request draining, cached continuation, claims and pending outcomes. Auto rejoin starts enabled and can be disabled in Performance. It cannot restart a frozen or terminated Roblox process. Hive claiming now uses a direct tween on all executors, with bounded duration, cancellation cleanup and a single verified claim request.
 
 Focused Lua simulations cover page selection/caching, early-loading reconnect, localized prompts, duplicate recovery, tween cancellation, and ownership verification. Luau compilation passed. No Roblox client was connected for live validation of this update.
+
+## Reset session
+
+Main's Overview includes **Reset session**. It clears session kills, session stingers, session gifted kills and the elapsed-time clock, and saves a new session ID. Lifetime totals and recorded kill IDs are retained, so an old outcome replay cannot count twice after a reset. An active hunt continues and its next result belongs to the new session. If an outcome is still being saved or a server transition is in progress, the button asks the user to wait. A failed file save leaves the displayed counters unchanged.

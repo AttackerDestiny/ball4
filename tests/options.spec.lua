@@ -1,7 +1,8 @@
 local Nectar=assert(loadfile('src/shared/nectar.lua'))()
 local Interface=assert(loadfile('src/shared/interface.lua'))()
-local function fixture(role)
+local function fixture(role,application)
  local ctx={role=role or 'killer',config={killMode='fly',nectarSaving={enabled=false,nectar='Comforting',planter='Paper',field='Dandelion Field',harvest='either'}},events={},saves=0,tasks={},cleanups={}}
+ if application then ctx.env={__VICHOP_APPLICATION=application} end
  function ctx:alive()return true end
  function ctx:wait()self.yields=(self.yields or 0)+1;return true end
  function ctx:connect(k,_,fn)self.events[k]=fn end
@@ -16,6 +17,7 @@ local function fixture(role)
  function tab:Group()return self end
  function tab:Select()self.selected=true end
  function tab:Paragraph(c)return {ParagraphFrame=frame(),config=c}end
+ function tab:Button(c)return {ButtonFrame=frame(),config=c}end
  function tab:Toggle(c)return {ToggleFrame=frame(),config=c,Set=function()end}end
  function tab:Dropdown(c)
   local v={DropdownFrame=frame(),UIElements={Dropdown={}},config=c}
@@ -86,5 +88,22 @@ test('opening builds the visible page, while sidebar selection builds and caches
  local control=f.ui.controls.windyMin
  f.ui:selectPage('windy');f.ui:open()
  assert(f.ui.controls.windyMin==control and f.calls()==1)
+end)
+test('reset session button delegates to this account and refreshes session values',function()
+ local f=fixture();local resets=0
+ f.ctx.resetSession=function()resets=resets+1;return true,'Session reset' end
+ f.ui:open();assert(f.ui.controls.resetSession)
+ f.ui.controls.resetSession.config.Callback()
+ assert(resets==1 and f.ui.controls.resetSession.ButtonFrame.desc=='Session reset')
+ f.ui:destroy();f.ui.controls.resetSession.config.Callback();assert(resets==1)
+end)
+test('unified reset uses its active Main runtime and handles an unconnected profile',function()
+ local f=fixture('app');f.ui:open();f.ui.controls.resetSession.config.Callback()
+ assert(f.ui.controls.resetSession.ButtonFrame.desc:find('Start Main account',1,true))
+ local resets=0
+ local runtime={resetSession=function()resets=resets+1;return true,'Reset on Main' end}
+ local connected=fixture('app',{runtime=runtime});connected.ui:open();connected.ui.controls.resetSession.config.Callback()
+ assert(resets==1 and connected.ui.controls.resetSession.ButtonFrame.desc=='Reset on Main')
+ local searcher=fixture('searcher');searcher.ui:open();assert(not searcher.ui.controls.resetSession)
 end)
 print('Passed '..n..' premium interface checks')

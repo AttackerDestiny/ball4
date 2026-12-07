@@ -37,6 +37,11 @@ local function saveStats()
     stats.updatedAt = os.time()
     return ctx:writeJson("vichop_stats.json", stats)
 end
+function ctx:resetSession()
+    local ok, message = modules["shared/session"].reset(self, stats)
+    if ok then hud:update(self.state, self.detail, stats) end
+    return ok, message
+end
 ctx.onStatus = function(state, detail)
     stats.activeSearchers = ctx.activeSearchers
     hud:update(state, detail, stats)

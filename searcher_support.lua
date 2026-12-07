@@ -18289,6 +18289,24 @@ function Options.new(ctx,hud,nectar,performance,ui)
             card(metricGroup,'kills','0','TOTAL KILLS')
             if ctx.role~='searcher'then card(metricGroup,'stingers','0','STINGERS EARNED')end
             card(overview,'session','Session at a glance','Your run is ready.')
+            if ctx.role~='searcher' then
+                self.controls.resetSession=touch(overview:Button({
+                    Title='Reset session',Desc='Reset session kills, stingers and timer. Lifetime totals stay saved.',Icon='rotate-ccw',
+                    Callback=function()
+                        if not self.alive or not ctx:alive() or self.resetting then return end
+                        local runtime=application and application.runtime or ctx
+                        if not runtime or not runtime.resetSession then
+                            change(self.controls.resetSession,nil,'Start Main account to reset its session.')
+                            return
+                        end
+                        self.resetting=true
+                        local _,message=runtime:resetSession()
+                        self.resetting=false
+                        change(self.controls.resetSession,nil,message)
+                        self:refresh()
+                    end,
+                }))
+            end
             for _,key in ipairs({'kills','stingers'})do
                 local frame=element(self.controls[key])
                 if frame and frame.UIElements.Title then frame.UIElements.Title.TextSize=32 end
