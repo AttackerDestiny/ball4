@@ -39,6 +39,9 @@ function Sprouts.new(ctx,fields,travel,walking,hive)
                 for _,data in pairs(walking.eventTokens)do
                     if data.expires>os.clock()and fields.contains(zone,data.position,2)and root then
                         local rank=data.drop and config.priorityDrops and config.priorityDrops[data.drop]
+                        if not rank and data.drop then
+                            for index,name in ipairs(config.selectedDrops or {'Ticket'})do if name==data.drop then rank=index;break end end
+                        end
                         if rank or not config.onlyPriority then
                             local distance=(data.position-root.Position).Magnitude
                             local score=(rank or 100)*10000+distance
