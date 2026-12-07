@@ -18633,6 +18633,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 self.buildingPage=nil
                 if not token.alive() or not self.alive then break end
                 self.pageReady[nextKey]=ok
+                self.pageQueued[nextKey]=nil
                 if not ok then
                     self.lastError=tostring(err):sub(1,600)
                     warn('[Vichop] Page could not open: '..nextKey)
@@ -18724,8 +18725,8 @@ function Options.new(ctx,hud,nectar,performance,ui)
         end
         if library.DropdownGui then library.DropdownGui.DisplayOrder=1200 end
         local function touch(control)
-            -- Spread Instance/layout work across frames on mobile executors.
-            ctx:wait(0)
+            -- Allow layout and animation work to settle before the next control.
+            ctx:wait(0.08)
             if not self.alive or not ctx:alive() then error('Interface closed') end
             local frame=element(control)
             if frame and frame.UIElements and frame.UIElements.Main then
@@ -18735,7 +18736,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
             return control
         end
         local function tab(key,title,icon)
-            local value=window:Tab({Title=title,Icon=icon,ShowTabTitle=false,Border=false})
+            local value=window:Tab({Title=title,Icon=icon,ShowTabTitle=false,Border=false,CustomEmptyPage={Icon='loader',Title='Loading settings…'}})
             self.tabs[key]=value;ctx:wait(0);return value
         end
         local room=ctx.connectRoom and tab('room','Room & accounts','users')or nil
@@ -18826,7 +18827,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
                     if MODE[value]then ctx.config.killMode=MODE[value]end
                 end)
                 toggle(combat,'dontHop',"Don't hop on Main",'Main waits for reports. Off lets Main search when no reported target is ready.',ctx.config.dontHop~=false,function(value)ctx.config.dontHop=value end)
-                card(combat,'combatInfo','Walk with purpose','Walking prioritizes Impale, Rage and Flame Fuel, avoids nearby spike warnings, then faces your ordinary flames while digging.')
+                card(combat,'combatInfo','Walk with purpose','Collect Token Link, Impale, Rage, Flame Fuel and Precision in that order. Catch personal precise crosshairs and avoid spike warnings.')
                 card(combat,'equipment','Dark flames','Dark Scythe is required for dark-flame conversion. Other collectors still dig and collect tokens.')
             end
             self.pageBuilders.windy=function()
@@ -18878,24 +18879,37 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 dropdown(garden,'planterBlacklist','Excluded fields','Skip these fields when choosing nectar destinations.',allFields,config.blacklistedFields or {},function(value)config.blacklistedFields=type(value)=='table'and value or {value}end,true)
                 config.slots=config.slots or {}
                 config.cycles=config.cycles or {}
-                local function slotControls(slots,prefix)
-                    for index=1,3 do
-                        slots[index]=slots[index]or {planter='None',field='Dandelion Field'}
-                        local slot=slots[index]
-                        toggle(garden,prefix..index..'Plant',prefix..' auto plant '..index,'Place this planter when absent.',slot.autoPlant~=false,function(value)slot.autoPlant=value end)
-                        toggle(garden,prefix..index..'Harvest',prefix..' auto harvest '..index,'Harvest this planter when due.',slot.autoHarvest~=false,function(value)slot.autoHarvest=value end)
-                        dropdown(garden,prefix..index..'Hours',prefix..' harvest hours '..index,'Growing time before harvesting this slot.',{'1','2','4','8','12','24'},tostring(slot.harvestHours or 2),function(value)slot.harvestHours=tonumber(value)end)
-
-                        local choices={'None'};for _,name in ipairs(nectar.planters)do choices[#choices+1]=name end
-                        dropdown(garden,prefix..index..'Planter',prefix..' planter '..index,'Planter type for this slot.',choices,slot.planter,function(value)slot.planter=value end)
-                        dropdown(garden,prefix..index..'Field',prefix..' field '..index,'Destination for this slot.',allFields,slot.field,function(value)slot.field=value end)
+                local editingGroup='Manual'
+                local editingIndex=1
+                local function editingSlot()
+                    local slots=config.slots
+                    if editingGroup~='Manual' then
+                        local cycle=tonumber(editingGroup:match('%d+'))
+                        config.cycles[cycle]=config.cycles[cycle]or {}
+                        slots=config.cycles[cycle]
                     end
+                    slots[editingIndex]=slots[editingIndex]or {planter='None',field='Dandelion Field'}
+                    return slots[editingIndex]
                 end
-                slotControls(config.slots,'Manual')
-                for index=1,5 do
-                    config.cycles[index]=config.cycles[index]or {}
-                    slotControls(config.cycles[index],'Cycle '..index)
+                local function showSlot()
+                    local slot=editingSlot()
+                    self.adjusting=true
+                    self.controls.slotPlanter:Select(slot.planter)
+                    self.controls.slotField:Select(slot.field)
+                    self.controls.slotHours:Select(tostring(slot.harvestHours or 2))
+                    self.controls.slotPlant:Set(slot.autoPlant~=false)
+                    self.controls.slotHarvest:Set(slot.autoHarvest~=false)
+                    self.adjusting=false
                 end
+                dropdown(garden,'slotGroup','Edit planter group','Choose Manual or one of five cycles.',{'Manual','Cycle 1','Cycle 2','Cycle 3','Cycle 4','Cycle 5'},editingGroup,function(value)editingGroup=value;showSlot()end)
+                dropdown(garden,'slotIndex','Edit planter slot','Each group has three independently saved planter slots.',{'1','2','3'},'1',function(value)editingIndex=tonumber(value);showSlot()end)
+                local slot=editingSlot()
+                local choices={'None'};for _,name in ipairs(nectar.planters)do choices[#choices+1]=name end
+                dropdown(garden,'slotPlanter','Slot planter','Planter type for the selected slot.',choices,slot.planter,function(value)editingSlot().planter=value end)
+                dropdown(garden,'slotField','Slot field','Destination for the selected slot.',allFields,slot.field,function(value)editingSlot().field=value end)
+                dropdown(garden,'slotHours','Slot harvest hours','Growing time before harvesting this slot.',{'1','2','4','8','12','24'},tostring(slot.harvestHours or 2),function(value)editingSlot().harvestHours=tonumber(value)end)
+                toggle(garden,'slotPlant','Slot auto plant','Place this planter when absent.',slot.autoPlant~=false,function(value)editingSlot().autoPlant=value end)
+                toggle(garden,'slotHarvest','Slot auto harvest','Harvest this planter when due.',slot.autoHarvest~=false,function(value)editingSlot().autoHarvest=value end)
                 dropdown(garden,'cycleHours','Cycle hours','Advance to the next of five cycles after this interval.',{'1','2','4','8','12','24'},tostring(config.cycleHours or 2),function(value)config.cycleHours=tonumber(value)end)
                 dropdown(garden,'nectarType','Nectar','Choose the nectar to preserve.',nectar.names,config.nectar,function(value)
                     local fields=nectar.fields[value]

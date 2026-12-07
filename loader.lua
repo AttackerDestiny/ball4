@@ -24,6 +24,6 @@ for attempt = 1, 3 do
 end
 assert(settings, "Ball4 could not download valid Vichop enrollment settings after 3 attempts. Retry the loader.")
 local bundle = game:HttpGet("https://raw.githubusercontent.com/AttackerDestiny/ball4/main/unified_support.lua?v=" .. os.time())
-local source = "local settings = " .. settings .. '\nsettings.buildId="ball4-59a973b1a7889ed4e9af"\n' .. bundle
+local source = "local settings = " .. settings .. '\nsettings.buildId="ball4-1be4dca87315c7d1adaa"\n' .. bundle
 getgenv().__VICHOP_UNIFIED_SOURCE = source
 return assert(loadstring(source, "Ball4"))()
