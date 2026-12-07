@@ -5,7 +5,7 @@
   "description": "Transactional cloudphone coordination and standalone Luau clients",
   "scripts": {
     "build": "python3 tools/build.py",
-    "test": "node --test tests/*.test.mjs tests/rooms.test.mjs && lua tests/core.spec.lua && lua tests/continuation.spec.lua && lua tests/installer.spec.lua && lua tests/searcher.spec.lua && lua tests/hive.spec.lua && lua tests/movement.spec.lua && lua tests/rewards.spec.lua && lua tests/session.spec.lua && lua tests/features.spec.lua && lua tests/performance.spec.lua && lua tests/walking.spec.lua && lua tests/options.spec.lua && python3 tests/opiumware_helper.spec.py",
+    "test": "node --test tests/*.test.mjs tests/rooms.test.mjs && lua tests/core.spec.lua && lua tests/continuation.spec.lua && lua tests/installer.spec.lua && lua tests/searcher.spec.lua && lua tests/hive.spec.lua && lua tests/movement.spec.lua && lua tests/rewards.spec.lua && lua tests/session.spec.lua && lua tests/features.spec.lua && lua tests/harvest_loot.spec.lua && lua tests/performance.spec.lua && lua tests/walking.spec.lua && lua tests/options.spec.lua && python3 tests/opiumware_helper.spec.py",
     "check": "python3 tools/check.py"
   },
   "devDependencies": {

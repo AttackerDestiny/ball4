@@ -22,6 +22,130 @@ end
 local function sameSelection(a,b)
     return type(a)=='table'and a.enabled and a.nectar==b.nectar and a.planter==b.planter and a.field==b.field and a.harvest==b.harvest
 end
+-- Capture the harvest burst before sending the collect request, including drops
+-- replicated before the planter disappearance acknowledgment arrives.
+function Nectar.loot(ctx,fields,center,zone)
+    local self={parts={},events={},started=os.clock(),lastActivity=os.clock(),attempts=0}
+    local container=workspace:FindFirstChild('Collectibles')
+    local baseline={}
+    for _,part in ipairs(container and container:GetChildren()or {})do baseline[part]=true end
+    local function nearby(position)
+        local x,z=position.X-center.X,position.Z-center.Z
+        return x*x+z*z<=52*52 and math.abs(position.Y-center.Y)<=14
+            and (not zone or fields.contains(zone,position,2))
+    end
+    local function remember(part)
+        if baseline[part]or self.parts[part]or not part:IsA('BasePart')or not nearby(part.Position)then return end
+        if os.clock()-self.started>10 then return end
+        self.parts[part]={position=part.Position,attempts=0,cooldown=0,expires=os.clock()+45}
+        self.lastActivity=os.clock()
+    end
+    if container then
+        ctx:connect('nectar:loot:added',container.ChildAdded,remember)
+        ctx:connect('nectar:loot:removed',container.ChildRemoved,function(part)
+            if self.parts[part]then self.parts[part]=nil;self.lastActivity=os.clock()end
+            baseline[part]=nil
+        end)
+    end
+    local events=ctx.services.ReplicatedStorage:FindFirstChild('Events')
+    local remote=events and events:FindFirstChild('CollectibleEvent')
+    if remote then ctx:connect('nectar:loot:events',remote.OnClientEvent,function(action,data)
+        if type(data)~='table'or data.ID==nil then return end
+        if action=='Collect'then
+            local item=self.events[data.ID]
+            if item then
+                for part,record in pairs(self.parts)do
+                    if (record.position-item.position).Magnitude<2 then self.parts[part]=nil;baseline[part]=true end
+                end
+                self.events[data.ID]=nil;self.lastActivity=os.clock()
+            end
+        elseif action=='Spawn'and typeof(data.Pos)=='Vector3'and nearby(data.Pos)and os.clock()-self.started<=10 then
+            self.events[data.ID]={position=data.Pos,link=tostring(data.Icon):match('%d+')=='1629547638',expires=os.clock()+math.min(tonumber(data.Dur)or 30,60),attempts=0,cooldown=0}
+            self.lastActivity=os.clock()
+        end
+    end)end
+    function self:stop()
+        if self.stopped then return end
+        self.stopped=true
+        for _,name in ipairs({'nectar:loot:added','nectar:loot:removed','nectar:loot:events'})do ctx:disconnect(name)end
+        if self.humanoid and self.root and self.root.Parent then pcall(self.humanoid.MoveTo,self.humanoid,self.root.Position)end
+    end
+    function self:collect()
+        local deadline=self.started+45
+        local nextScan,nextStatus=0,0
+        local target,targetSince,lastDistance
+        local remaining=0
+        while ctx:alive()and not ctx.teleporting and not ctx.recovering and not ctx.config.pauseHopping and os.clock()<deadline do
+            local config=ctx.config.nectarSaving
+            if not config or not config.enabled then break end
+            local character=ctx.player.Character
+            local h=character and character:FindFirstChildOfClass('Humanoid')
+            local root=character and character:FindFirstChild('HumanoidRootPart')
+            if not h or h.Health<=0 or not root then break end
+            self.humanoid,self.root=h,root
+            local now=os.clock()
+            if now>=nextScan then
+                nextScan=now+.5
+                for _,part in ipairs(container and container:GetChildren()or {})do remember(part)end
+            end
+            local candidates={}
+            for part,record in pairs(self.parts)do
+                if not part.Parent or now>=record.expires then self.parts[part]=nil
+                else
+                    record.position=part.Position
+                    local decal=part:FindFirstChild('FrontDecal')or part:FindFirstChildWhichIsA('Decal')
+                    record.link=decal and tostring(decal.Texture):match('%d+')=='1629547638'
+                    candidates[#candidates+1]=record
+                end
+            end
+            for id,record in pairs(self.events)do
+                if now>=record.expires then self.events[id]=nil
+                else
+                    local duplicate=false
+                    for _,physical in ipairs(candidates)do if (physical.position-record.position).Magnitude<2 then duplicate=true;break end end
+                    if not duplicate then candidates[#candidates+1]=record end
+                end
+            end
+            local best,score
+            remaining=0
+            local eligible=0
+            for _,record in ipairs(candidates)do
+                if nearby(record.position)then remaining=remaining+1 end
+                if nearby(record.position)and record.attempts<4 then
+                    eligible=eligible+1
+                    if now>=record.cooldown then
+                        local distance=(root.Position-record.position).Magnitude
+                        local rank=(record.link and 0 or 10000)+distance-(record==target and 3 or 0)
+                        if not score or rank<score then best,score=record,rank end
+                    end
+                end
+            end
+            if not best then
+                target=nil
+                if eligible==0 and now-self.started>=10 and now-self.lastActivity>=2 then break end
+            else
+                local distance=(root.Position-best.position).Magnitude
+                if best~=target then target=best;targetSince=now;lastDistance=distance end
+                if distance<3 then
+                    best.attempts=best.attempts+1;best.cooldown=now+.8;self.attempts=self.attempts+1
+                    target=nil
+                elseif now-targetSince>2 and distance>lastDistance-1 then
+                    -- A blocked or stale token cannot trap the whole harvest pass.
+                    best.attempts=best.attempts+1;best.cooldown=now+1.5;h.Jump=true;target=nil
+                else
+                    if distance<lastDistance-1 then targetSince=now;lastDistance=distance end
+                    h:MoveTo(Vector3.new(best.position.X,root.Position.Y,best.position.Z))
+                end
+            end
+            if now>=nextStatus then nextStatus=now+1;ctx:setStatus('COLLECTING_PLANTER',tostring(remaining)..' nearby harvest drops')end
+            if not ctx:wait(.1)then break end
+        end
+        local result={attempts=self.attempts,remaining=remaining,timedOut=os.clock()>=deadline,interrupted=not ctx:alive()or ctx.teleporting or ctx.recovering or ctx.config.pauseHopping or not ctx.config.nectarSaving.enabled}
+        self:stop()
+        return result
+    end
+    return self
+end
 function Nectar.new(ctx,fields,travel,hive)
     local self={nextCheck=os.clock()+8,status='Disabled',path='vichop_nectar_'..ctx.player.UserId..'.json'}
     self.saved=ctx:readJson(self.path)or ctx:readJson(self.path..'.tmp')or {}
@@ -179,6 +303,7 @@ function Nectar.new(ctx,fields,travel,hive)
             return false
         end
         self.busy=true
+        local harvestLoot
         local ok,result=pcall(function()
             if not hive.claim(ctx)then self.status='Waiting for a hive';return false end
             local config=job.config;local zone=workspace.FlowerZones:FindFirstChild(config.field)
@@ -200,6 +325,7 @@ function Nectar.new(ctx,fields,travel,hive)
                 local remote=events and events:FindFirstChild('PlanterModelCollect')
                 if not remote then self.status='Harvest remote unavailable';return false end
                 -- Readiness/ownership was verified immediately before this one request.
+                harvestLoot=Nectar.loot(ctx,fields,destination,fields.at(destination))
                 remote:FireServer(found.ActorID)
                 local deadline=os.clock()+6
                 while ctx:alive()and os.clock()<deadline do
@@ -209,22 +335,9 @@ function Nectar.new(ctx,fields,travel,hive)
                         self.saved.lastFields=self.saved.lastFields or {};self.saved.lastFields[config.nectar]=config.field
                         self.saved[config.planter]=nil;ctx:writeJson(self.path,self.saved)
                         self.harvests=(self.harvests or 0)+1;self.status='Harvest confirmed; collecting drops'
-                        local lootUntil=os.clock()+5
-                        while ctx:alive()and os.clock()<lootUntil do
-                            local root=ctx.player.Character and ctx.player.Character:FindFirstChild('HumanoidRootPart')
-                            local h=ctx.player.Character and ctx.player.Character:FindFirstChildOfClass('Humanoid')
-                            local container=workspace:FindFirstChild('Collectibles');local nearest,dist
-                            if container and root and h then
-                                for _,part in ipairs(container:GetChildren())do
-                                    if part:IsA('BasePart')and (part.Position-destination).Magnitude<22 then
-                                        local d=(part.Position-root.Position).Magnitude
-                                        if not dist or d<dist then nearest,dist=part,d end
-                                    end
-                                end
-                                if nearest then h:MoveTo(nearest.Position)end
-                            end
-                            ctx:wait(0.3)
-                        end
+                        local collected=harvestLoot:collect()
+                        self.lastLoot=collected
+                        self.status=collected.interrupted and 'Harvest loot collection interrupted'or collected.remaining>0 and 'Harvest loot pass finished; some drops could not be reached'or 'Harvest loot collection finished'
                         self.nextCheck=os.clock()+1;return true
                     end
                     ctx:wait(0.2)
@@ -248,6 +361,7 @@ function Nectar.new(ctx,fields,travel,hive)
             end
             self.status='Planting not confirmed; retry later';return false
         end)
+        if harvestLoot then harvestLoot:stop()end
         self.busy=false
         if not ok then self.status='Maintenance failed; retry later';self.lastError=tostring(result):sub(1,160)end
         return true

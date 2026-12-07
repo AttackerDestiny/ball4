@@ -185,13 +185,6 @@ function Panel.new(ctx,parent,nectar)
     end
     local _,timers=section(right,'Planter Timers')
     local timerLabels={};for i=1,3 do timerLabels[i]=label(timers,'Planter '..i..': waiting for data',40)end
-    local _,rewards=section(right,'Monthly Rewards')
-    label(rewards,'Reward routes are not implemented.',40)
-    for _,text in ipairs({'Auto Monthly Rewards','Farm Swirled Wax','Swirled Wax Planters','Farm Caustic Wax','Caustic Wax Planters','Configure Rewards'})do
-        local b=button(rewards,'  '..text);b.Active=false;b.AutoButtonColor=false;b.TextTransparency=.55
-    end
-    local printTimers=button(rewards,'  Print Timers')
-    connect(printTimers.Activated,function()for _,item in ipairs(timerLabels)do print('[Ball4] '..item.Text)end end)
     ctx:spawn('planters:ui:timers',function(token)
         while token.alive()and root.Parent do
             local app=ctx.env and ctx.env.__VICHOP_APPLICATION
