@@ -62,5 +62,17 @@ test('personal precise crosshairs are followed until touched',function()
  local f=fixture();local fx=f.callbacks['walking:crosshairs']
  fx('LocalTargetPracticeBeam',{Action='Make',ID=1,Player=f.ctx.player,Pos=vec(12,3,0)})
  f.walking:step(vec(0,1,0),{});assert(f.h.goal.X==12)
- fx('LocalTargetPracticeBeam',{Action='Touch',ID=1});assert(next(f.walking.crosshairs)==nil)
+ fx('LocalTargetPracticeBeam',{Action='Touch',ID=1});assert(f.walking.crosshairs[1].touched);f.advance(3);f.walking:step(vec(0,1,0),{});assert(next(f.walking.crosshairs)==nil)
+end)
+
+test('reachable precise crosshair preempts persistent token-link traffic',function()
+ local f=fixture();f.token('1629547638',vec(2,3,0))
+ f.callbacks['walking:crosshairs']('LocalTargetPracticeBeam',{Action='Make',ID=2,Player=f.ctx.player,Pos=vec(10,3,0)})
+ f.walking:step(vec(0,1,0),{});assert(f.h.goal.X==10)
+end)
+test('walking avoids a warning disk between the player and a safe token',function()
+ local f=fixture();f.token('1629547638',vec(30,3,0))
+ local hazard={Position=vec(15,1,0),Size=vec(10,1,10),Parent=true}
+ f.walking:step(vec(0,1,0),{[hazard]=0})
+ assert(f.h.goal.X~=30)
 end)

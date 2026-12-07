@@ -32,7 +32,7 @@ stats.countedEvents = type(stats.countedEvents) == "table" and stats.countedEven
 ctx.stats, ctx.currentClaim, ctx.pendingOutcome = stats, resume.claim, resume.pendingOutcome
 local hud = modules["shared/hud"].new(ctx, stats)
 modules["shared/options"].new(ctx, hud, modules["shared/nectar"], performance, {
-    factory=modules["vendor/windui"],layout=modules["shared/interface"].layout,pick=modules["shared/interface"].pick,
+    planters=modules["shared/planter_ui"],factory=modules["vendor/windui"],layout=modules["shared/interface"].layout,pick=modules["shared/interface"].pick,
 })
 local function saveStats()
     stats.updatedAt = os.time()

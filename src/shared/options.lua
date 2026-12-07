@@ -277,6 +277,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 card(mondo,'mondoNote','Mondo behavior','Flame Fuel is faced and dug with the equipped collector. Dark flame conversion still requires Dark Scythe.')
             end
             self.pageBuilders.nectar=function()
+                if ui.planters then self.planterPanel=ui.planters.new(ctx,garden.UIElements.ContainerFrame,nectar);return end
                 garden:Section({Title='PLANTERS',TextSize=12,TextTransparency=.4})
                 local config=ctx.config.nectarSaving
                 local updatePlanterVisibility
@@ -448,6 +449,8 @@ function Options.new(ctx,hud,nectar,performance,ui)
         end
         self.pageBuilders.performance=function()
             system:Section({Title='BUILT FOR LONG RUNS',TextSize=12,TextTransparency=.4})
+            slider(system,'walkSpeed','WalkSpeed','Walking speed, capped at 90.',16,90,ctx.config.walkSpeed or 16,function(value)performance:setWalkSpeed(value)end)
+            toggle(system,'antiAfk','Anti AFK','Prevent idle disconnection while the client remains responsive.',ctx.config.antiAfk~=false,function(value)ctx.config.antiAfk=value end)
             toggle(system,'autoRejoin','Auto rejoin','Retry after a connection error while Roblox and the executor are still running.',ctx.config.autoRejoin~=false,function(value)
                 ctx.config.autoRejoin=value
             end)

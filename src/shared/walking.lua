@@ -49,12 +49,15 @@ function Walking.new(ctx,fields,travel)
         ctx:connect('walking:removed',folder.ChildRemoved,function(part)self.tokens[part]=nil;self.ignored[part]=nil end)
     end
     local fx=events and events:FindFirstChild('LocalFX')
-    if fx then ctx:connect('walking:crosshairs',fx.OnClientEvent,function(name,data)
+    function self:observeCrosshair(name,data)
         if name~='LocalTargetPracticeBeam' or type(data)~='table' or data.ID==nil then return end
         if data.Action=='Make' and data.Player==ctx.player and typeof(data.Pos)=='Vector3' then
             self.crosshairs[data.ID]={position=data.Pos,expires=os.clock()+2.5}
-        elseif data.Action=='Touch' or data.Action=='Destroy' then self.crosshairs[data.ID]=nil end
-    end) end
+        elseif data.Action=='Touch' then
+            local mark=self.crosshairs[data.ID];if mark then mark.touched=true end
+        elseif data.Action=='Destroy' then self.crosshairs[data.ID]=nil end
+    end
+    if fx then ctx:connect('walking:crosshairs',fx.OnClientEvent,function(name,data)self:observeCrosshair(name,data)end)end
     if fx then ctx:connect('walking:flames',fx.OnClientEvent,function(name,data)
         if name~='LocalFlames'or type(data)~='table'or data.A~='N'or data.PID~=ctx.player.UserId or typeof(data.P)~='Vector3' then return end
         if not self.flames[data.P]then
@@ -93,6 +96,19 @@ function Walking.new(ctx,fields,travel)
         end
         return false
     end
+    local function routeClear(origin,destination,hazards)
+        local dx,dz=destination.X-origin.X,destination.Z-origin.Z
+        local length=dx*dx+dz*dz
+        for part,at in pairs(hazards or {})do
+            if part.Parent and os.clock()-at<5 then
+                local radius=math.max(7,math.min(18,math.max(part.Size.X,part.Size.Z)/2+4))
+                local fraction=length>0 and math.max(0,math.min(1,((part.Position.X-origin.X)*dx+(part.Position.Z-origin.Z)*dz)/length))or 0
+                local x,z=origin.X+fraction*dx-part.Position.X,origin.Z+fraction*dz-part.Position.Z
+                if x*x+z*z<radius*radius then return false end
+            end
+        end
+        return true
+    end
     function self:step(target,hazards)
         local model=ctx.player.Character;local h=model and model:FindFirstChildOfClass('Humanoid');local root=model and model:FindFirstChild('HumanoidRootPart')
         if not h or h.Health<=0 or not root then self:stop();return false end
@@ -129,7 +145,7 @@ function Walking.new(ctx,fields,travel)
         else h.AutoRotate=true;ctx.combatDetail='Walking · combat tokens'end
         self:dig(model)
         if os.clock()<self.nextMove then return true end
-        self.nextMove=os.clock()+0.35
+        self.nextMove=os.clock()+0.1
         local goal,best,selected
         for id,data in pairs(self.eventTokens)do
             if data.expires<=os.clock()then self.eventTokens[id]=nil
@@ -152,8 +168,10 @@ function Walking.new(ctx,fields,travel)
         for id,data in pairs(self.crosshairs)do
             if data.expires<=os.clock()then self.crosshairs[id]=nil
             elseif fields.contains(zone,data.position,2)and not dangerous(data.position,hazards)then
-                local score=50000+(root.Position-data.position).Magnitude
-                if not best or score<best then goal,best,selected=data.position,score,nil end
+                local distance=(root.Position-data.position).Magnitude
+                local arrival=distance/math.max(tonumber(h.WalkSpeed)or 16,1)
+                local score=(data.touched and -10000 or -20000)+distance
+                if arrival+.1<data.expires-os.clock()and (not best or score<best)then goal,best,selected=data.position,score,nil end
             end
         end
         if not goal then
@@ -161,13 +179,23 @@ function Walking.new(ctx,fields,travel)
             goal=target+Vector3.new(math.cos(angle)*15,0,math.sin(angle)*15)
         end
         goal=fields.clamp(zone,goal,5)
-        if dangerous(goal,hazards)or dangerous(root.Position,hazards)then
-            local escape
-            for i=0,7 do
-                local p=fields.clamp(zone,root.Position+Vector3.new(math.cos(i*math.pi/4)*14,0,math.sin(i*math.pi/4)*14),4)
-                if not dangerous(p,hazards)then escape=p;break end
+        if dangerous(goal,hazards)or dangerous(root.Position,hazards)or not routeClear(root.Position,goal,hazards)then
+            self.waypoints=nil;ctx:cancel('walking:path')
+            local escape,bestClearance
+            for i=0,15 do
+                local angle=i*math.pi/8
+                local p=fields.clamp(zone,root.Position+Vector3.new(math.cos(angle)*18,0,math.sin(angle)*18),4)
+                local clearance=math.huge
+                for part,at in pairs(hazards or {})do
+                    if part.Parent and os.clock()-at<5 then
+                        local x,z=p.X-part.Position.X,p.Z-part.Position.Z
+                        clearance=math.min(clearance,math.sqrt(x*x+z*z)-math.max(7,math.max(part.Size.X,part.Size.Z)/2+4))
+                    end
+                end
+                local score=clearance-(p-goal).Magnitude*.05
+                if not dangerous(p,hazards)and (dangerous(root.Position,hazards)or routeClear(root.Position,p,hazards))and (not bestClearance or score>bestClearance)then escape,bestClearance=p,score end
             end
-            if escape then goal=escape end
+            if escape then goal=escape else goal=root.Position end
         end
         if self.lastPosition and (root.Position-self.lastPosition).Magnitude<1 and self.goal and (root.Position-self.goal).Magnitude>7 then self.stuck=(self.stuck or 0)+1 else self.stuck=0 end
         self.lastPosition=root.Position

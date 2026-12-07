@@ -164,7 +164,20 @@ function Nectar.new(ctx,fields,travel,hive)
         if os.clock()<self.nextCheck or ctx.teleporting or ctx.recovering then return false end
         self.nextCheck=os.clock()+15
         local job=self:decision()
-        if not job then return false end
+        if not job then
+            local config=ctx.config.nectarSaving
+            if config and config.enabled and config.farmField and ctx.walking and not ctx.config.pauseHopping then
+                local plans=self:read()
+                for _,plan in ipairs(plans or {})do
+                    if has(config.planters or {config.planter},plan.Type)then
+                        ctx.walking:step(plan.Pos,{})
+                        self.nextCheck=os.clock()+1
+                        break
+                    end
+                end
+            end
+            return false
+        end
         self.busy=true
         local ok,result=pcall(function()
             if not hive.claim(ctx)then self.status='Waiting for a hive';return false end

@@ -104,6 +104,44 @@ function Performance.new(ctx)
         if self.oldFps and type(setfpscap) == "function" then pcall(setfpscap,self.oldFps) end
     end)
     self:apply(ctx.config.lowQuality ~= false)
+    local movementOriginals=setmetatable({}, {__mode='k'})
+    function self:setWalkSpeed(value)
+        value=math.clamp(tonumber(value)or 16,16,90)
+        ctx.config.walkSpeed=value
+        local humanoid=ctx.player.Character and ctx.player.Character:FindFirstChildOfClass('Humanoid')
+        if humanoid then
+            if movementOriginals[humanoid]==nil then movementOriginals[humanoid]=humanoid.WalkSpeed end
+            humanoid.WalkSpeed=value
+        end
+    end
+    function self:bindMovement(character)
+        ctx:spawn('performance:movement',function(token)
+            local humanoid=character:WaitForChild('Humanoid',10)
+            if not humanoid or not token.alive()then return end
+            if ctx.config.walkSpeed then self:setWalkSpeed(ctx.config.walkSpeed)end
+            ctx:connect('performance:speed',humanoid:GetPropertyChangedSignal('WalkSpeed'),function()
+                local speed=tonumber(ctx.config.walkSpeed)
+                if speed and humanoid.WalkSpeed~=math.clamp(speed,16,90)then self:setWalkSpeed(speed)end
+            end)
+        end)
+    end
+    if ctx.player and ctx.player.CharacterAdded then
+        ctx:connect('performance:character',ctx.player.CharacterAdded,function(character)self:bindMovement(character)end)
+        if ctx.player.Character then self:bindMovement(ctx.player.Character)end
+    end
+    function self:antiAfk()
+        if ctx.config.antiAfk==false then return end
+        local virtual=game:GetService('VirtualUser')
+        local camera=workspace.CurrentCamera
+        if not camera then return end
+        virtual:CaptureController()
+        virtual:Button2Down(Vector2.new(0,0),camera.CFrame)
+        task.delay(.1,function()pcall(function()virtual:Button2Up(Vector2.new(0,0),camera.CFrame)end)end)
+    end
+    if ctx.player and ctx.player.Idled then ctx:connect('performance:idle',ctx.player.Idled,function()pcall(function()self:antiAfk()end)end)end
+    ctx:addCleanup(function()
+        for humanoid,speed in pairs(movementOriginals)do pcall(function()humanoid.WalkSpeed=speed end)end
+    end)
     ctx.performance = self
     return self
 end

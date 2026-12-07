@@ -113,7 +113,7 @@ function Bootstrap.run(settings,modules)
         return result,detail
     end
     ctx.connectRoom=function()return app:connect()end
-    app.options=modules['shared/options'].new(ctx,app.hud,modules['shared/nectar'],app.performance,{factory=modules['vendor/windui'],layout=modules['shared/interface'].layout,pick=modules['shared/interface'].pick})
+    app.options=modules['shared/options'].new(ctx,app.hud,modules['shared/nectar'],app.performance,{planters=modules['shared/planter_ui'],factory=modules['vendor/windui'],layout=modules['shared/interface'].layout,pick=modules['shared/interface'].pick})
     ctx:spawn('room:presence',function(t)
         while t.alive()do
             local runtime=app.runtime

@@ -18367,6 +18367,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 card(mondo,'mondoNote','Mondo behavior','Flame Fuel is faced and dug with the equipped collector. Dark flame conversion still requires Dark Scythe.')
             end
             self.pageBuilders.nectar=function()
+                if ui.planters then self.planterPanel=ui.planters.new(ctx,garden.UIElements.ContainerFrame,nectar);return end
                 garden:Section({Title='PLANTERS',TextSize=12,TextTransparency=.4})
                 local config=ctx.config.nectarSaving
                 local updatePlanterVisibility
@@ -18538,6 +18539,8 @@ function Options.new(ctx,hud,nectar,performance,ui)
         end
         self.pageBuilders.performance=function()
             system:Section({Title='BUILT FOR LONG RUNS',TextSize=12,TextTransparency=.4})
+            slider(system,'walkSpeed','WalkSpeed','Walking speed, capped at 90.',16,90,ctx.config.walkSpeed or 16,function(value)performance:setWalkSpeed(value)end)
+            toggle(system,'antiAfk','Anti AFK','Prevent idle disconnection while the client remains responsive.',ctx.config.antiAfk~=false,function(value)ctx.config.antiAfk=value end)
             toggle(system,'autoRejoin','Auto rejoin','Retry after a connection error while Roblox and the executor are still running.',ctx.config.autoRejoin~=false,function(value)
                 ctx.config.autoRejoin=value
             end)
@@ -18741,6 +18744,44 @@ function Performance.new(ctx)
         if self.oldFps and type(setfpscap) == "function" then pcall(setfpscap,self.oldFps) end
     end)
     self:apply(ctx.config.lowQuality ~= false)
+    local movementOriginals=setmetatable({}, {__mode='k'})
+    function self:setWalkSpeed(value)
+        value=math.clamp(tonumber(value)or 16,16,90)
+        ctx.config.walkSpeed=value
+        local humanoid=ctx.player.Character and ctx.player.Character:FindFirstChildOfClass('Humanoid')
+        if humanoid then
+            if movementOriginals[humanoid]==nil then movementOriginals[humanoid]=humanoid.WalkSpeed end
+            humanoid.WalkSpeed=value
+        end
+    end
+    function self:bindMovement(character)
+        ctx:spawn('performance:movement',function(token)
+            local humanoid=character:WaitForChild('Humanoid',10)
+            if not humanoid or not token.alive()then return end
+            if ctx.config.walkSpeed then self:setWalkSpeed(ctx.config.walkSpeed)end
+            ctx:connect('performance:speed',humanoid:GetPropertyChangedSignal('WalkSpeed'),function()
+                local speed=tonumber(ctx.config.walkSpeed)
+                if speed and humanoid.WalkSpeed~=math.clamp(speed,16,90)then self:setWalkSpeed(speed)end
+            end)
+        end)
+    end
+    if ctx.player and ctx.player.CharacterAdded then
+        ctx:connect('performance:character',ctx.player.CharacterAdded,function(character)self:bindMovement(character)end)
+        if ctx.player.Character then self:bindMovement(ctx.player.Character)end
+    end
+    function self:antiAfk()
+        if ctx.config.antiAfk==false then return end
+        local virtual=game:GetService('VirtualUser')
+        local camera=workspace.CurrentCamera
+        if not camera then return end
+        virtual:CaptureController()
+        virtual:Button2Down(Vector2.new(0,0),camera.CFrame)
+        task.delay(.1,function()pcall(function()virtual:Button2Up(Vector2.new(0,0),camera.CFrame)end)end)
+    end
+    if ctx.player and ctx.player.Idled then ctx:connect('performance:idle',ctx.player.Idled,function()pcall(function()self:antiAfk()end)end)end
+    ctx:addCleanup(function()
+        for humanoid,speed in pairs(movementOriginals)do pcall(function()humanoid.WalkSpeed=speed end)end
+    end)
     ctx.performance = self
     return self
 end
