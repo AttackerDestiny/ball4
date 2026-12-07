@@ -18347,7 +18347,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
             self.pageBuilders.sprout=function()
                 sprout:Section({Title='SPROUTS',TextSize=12,TextTransparency=.4})
                 toggle(sprout,'sproutEnabled','Enable Sprout farming','Claim a hive, move to the sprout field, and farm the selected drops.',ctx.config.sprout.enabled,function(value)ctx.config.sprout.enabled=value end)
-                dropdown(sprout,'sproutRarity','Sprout rarities','Select multiple rarities to search for.',{'Common','Rare','Epic','Legendary','Supreme','Gummy'},ctx.config.sprout.selectedRarities or {'Rare'},function(value)ctx.config.sprout.selectedRarities=type(value)=='table'and value or {value};ctx.config.sprout.rarities={};for _,v in ipairs(ctx.config.sprout.selectedRarities)do ctx.config.sprout.rarities[v]=1 end end,true)
+                dropdown(sprout,'sproutRarity','Sprout rarities','Select multiple rarities to search for.',{'Common','Rare','Moon','Gummy','Epic+'},ctx.config.sprout.selectedRarities or {'Rare'},function(value)ctx.config.sprout.selectedRarities=type(value)=='table'and value or {value};ctx.config.sprout.rarities={};for _,v in ipairs(ctx.config.sprout.selectedRarities)do ctx.config.sprout.rarities[v]=1 end end,true)
                 dropdown(sprout,'sproutDrop','Priority drops','Select multiple drops; order is preserved as priority.',{'Ticket','Magic Bean','Glitter','Field Dice','Stinger','Bitterberry','Neonberry'},ctx.config.sprout.selectedDrops or {'Ticket'},function(value)ctx.config.sprout.selectedDrops=type(value)=='table'and value or {value};ctx.config.sprout.priorityDrops={};for i,v in ipairs(ctx.config.sprout.selectedDrops)do ctx.config.sprout.priorityDrops[v]=i end end,true)
                 dropdown(sprout,'sproutSpeed','WalkSpeed','Walking speed during sprout farming.',{'70','80','90','100','110'},tostring(ctx.config.sprout.walkSpeed),function(value)ctx.config.sprout.walkSpeed=tonumber(value)end)
                 toggle(sprout,'sproutOnly','Only selected drops','Ignore every other token until the sprout stops producing drops.',ctx.config.sprout.onlyPriority,function(value)ctx.config.sprout.onlyPriority=value end)
@@ -18364,9 +18364,46 @@ function Options.new(ctx,hud,nectar,performance,ui)
             self.pageBuilders.nectar=function()
                 garden:Section({Title='YOUR NECTAR ROUTINE',TextSize=12,TextTransparency=.4})
                 local config=ctx.config.nectarSaving
-                toggle(garden,'nectar','Maintain nectar','Only the planter you choose is managed. Other planters stay untouched.',config.enabled,function(value)
+                toggle(garden,'nectar','Maintain nectar','Manage selected planters using the chosen method.',config.enabled,function(value)
                     config.enabled=value;if ctx.nectar then ctx.nectar.nextCheck=0 end
                 end)
+                dropdown(garden,'planterMethod','Planter method','Nectar priorities, three manual slots, or five rotating cycles.',{'Nectar','Manual','Cycles'},config.method or 'Nectar',function(value)config.method=value end)
+                dropdown(garden,'nectarPriorities','Nectar priorities','Selected nectars are checked in this order.',nectar.names,config.nectars or {config.nectar},function(value)config.nectars=type(value)=='table'and value or {value}end,true)
+                dropdown(garden,'harvestHours','Harvest hours','Elapsed growing time before harvesting.',{'1','2','4','8','12','24'},tostring(config.harvestHours or 2),function(value)config.harvestHours=tonumber(value)end)
+                dropdown(garden,'harvestPercent','Harvest growth','Growth threshold for percentage harvesting.',{'25','50','75','100'},tostring(config.harvestPercent or 100),function(value)config.harvestPercent=tonumber(value)end)
+                toggle(garden,'planterSmoking','Keep smoking planters','Wait before harvesting a smoking planter.',config.ignoreSmoking==true,function(value)config.ignoreSmoking=value end)
+                toggle(garden,'planterRotation','Rotate nectar fields','Alternate compatible fields after confirmed harvests.',config.rotateFields==true,function(value)config.rotateFields=value end)
+                config.minimumHours=config.minimumHours or {}
+                config.priorities=config.priorities or {}
+                for _,name in ipairs(nectar.names)do
+                    dropdown(garden,'nectarPriority'..name,name..' priority','Lower numbers are checked first.',{'1','2','3','4','5'},tostring(config.priorities[name]or 3),function(value)config.priorities[name]=tonumber(value)end)
+                    dropdown(garden,'nectarMinimum'..name,name..' minimum hours','Maintain this many hours of nectar.',{'0','4','8','12','16','20','24'},tostring(config.minimumHours[name]or 16),function(value)config.minimumHours[name]=tonumber(value)end)
+                end
+                local allFields={}
+                for _,list in pairs(nectar.fields)do for _,name in ipairs(list)do allFields[#allFields+1]=name end end
+                table.sort(allFields)
+                dropdown(garden,'planterBlacklist','Excluded fields','Skip these fields when choosing nectar destinations.',allFields,config.blacklistedFields or {},function(value)config.blacklistedFields=type(value)=='table'and value or {value}end,true)
+                config.slots=config.slots or {}
+                config.cycles=config.cycles or {}
+                local function slotControls(slots,prefix)
+                    for index=1,3 do
+                        slots[index]=slots[index]or {planter='None',field='Dandelion Field'}
+                        local slot=slots[index]
+                        toggle(garden,prefix..index..'Plant',prefix..' auto plant '..index,'Place this planter when absent.',slot.autoPlant~=false,function(value)slot.autoPlant=value end)
+                        toggle(garden,prefix..index..'Harvest',prefix..' auto harvest '..index,'Harvest this planter when due.',slot.autoHarvest~=false,function(value)slot.autoHarvest=value end)
+                        dropdown(garden,prefix..index..'Hours',prefix..' harvest hours '..index,'Growing time before harvesting this slot.',{'1','2','4','8','12','24'},tostring(slot.harvestHours or 2),function(value)slot.harvestHours=tonumber(value)end)
+
+                        local choices={'None'};for _,name in ipairs(nectar.planters)do choices[#choices+1]=name end
+                        dropdown(garden,prefix..index..'Planter',prefix..' planter '..index,'Planter type for this slot.',choices,slot.planter,function(value)slot.planter=value end)
+                        dropdown(garden,prefix..index..'Field',prefix..' field '..index,'Destination for this slot.',allFields,slot.field,function(value)slot.field=value end)
+                    end
+                end
+                slotControls(config.slots,'Manual')
+                for index=1,5 do
+                    config.cycles[index]=config.cycles[index]or {}
+                    slotControls(config.cycles[index],'Cycle '..index)
+                end
+                dropdown(garden,'cycleHours','Cycle hours','Advance to the next of five cycles after this interval.',{'1','2','4','8','12','24'},tostring(config.cycleHours or 2),function(value)config.cycleHours=tonumber(value)end)
                 dropdown(garden,'nectarType','Nectar','Choose the nectar to preserve.',nectar.names,config.nectar,function(value)
                     local fields=nectar.fields[value]
                     if not fields then return end

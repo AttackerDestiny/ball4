@@ -18336,7 +18336,7 @@ modules["shared/nectar"] = (function()
 -- Explicit nectar/planter maintenance; no automatic nectar or cycle selection.
 local Nectar = {}
 Nectar.names={'Comforting','Invigorating','Motivating','Refreshing','Satisfying'}
-Nectar.planters={'Paper','Plastic','Candy','Red Clay','Blue Clay','Tacky','Pesticide','Heat-Treated','Hydroponic','Petal','Plenty'}
+Nectar.planters={'Paper','Ticket','Sticker','Festive','Plastic','Candy','Red Clay','Blue Clay','Tacky','Pesticide','Heat-Treated','Hydroponic','Petal','Plenty'}
 Nectar.fields={Comforting={'Dandelion Field','Bamboo Field','Pine Tree Forest'},Invigorating={'Clover Field','Cactus Field','Mountain Top Field','Pepper Patch'},Motivating={'Mushroom Field','Spider Field','Stump Field','Rose Field'},Refreshing={'Blue Flower Field','Strawberry Field','Coconut Field'},Satisfying={'Sunflower Field','Pineapple Patch','Pumpkin Patch'}}
 local function has(list,value)for _,v in ipairs(list or {})do if value==v then return true end end return false end
 function Nectar.validate(config)
@@ -18378,8 +18378,7 @@ function Nectar.new(ctx,fields,travel,hive)
         for _,p in pairs(plans)do if type(p)=='table'and p.IsMine and p.Active and not p.Collected then owned[#owned+1]=p end end
         return owned
     end
-    function self:decision()
-        local config=ctx.config.nectarSaving
+    function self:singleDecision(config)
         if type(config)~='table'or config.enabled~=true then self.status='Disabled';return end
         if not Nectar.validate(config)then self.status='Choose nectar, planter and matching field';return end
         local plans,err=self:read()
@@ -18387,7 +18386,9 @@ function Nectar.new(ctx,fields,travel,hive)
         for _,p in ipairs(plans)do
             if p.Type==config.planter then
                 local zone=fields.at(p.Pos)
-                if not zone or not has(Nectar.fields[config.nectar],zone.Name)then self.status='Selected planter is in another nectar field';return end
+                if not zone or (config.method~='Manual' and config.method~='Cycles' and not has(Nectar.fields[config.nectar],zone.Name))then self.status='Selected planter is in another nectar field';return end
+                if (p.Type=='Ticket' or p.Type=='Sticker' or p.Type=='Festive')and p.GrowthPercent~=1 then return end
+                if config.ignoreSmoking and p.Puffshroom then self.status='Waiting for smoking planter';return end
                 local previous=self.saved[config.planter]
                 local growth=tonumber(p.GrowthPercent)or 0
                 local def=types.Get(p.Type)
@@ -18397,15 +18398,102 @@ function Nectar.new(ctx,fields,travel,hive)
                 previous.growth=growth;self.saved[config.planter]=previous;ctx:writeJson(self.path,self.saved)
                 local age=math.max(0,os.time()-(tonumber(previous.plantedAt)or os.time()))
                 self.status=string.format('%s · %.1f%% · %dm',config.nectar,growth*100,math.floor(age/60))
-                if Nectar.due(growth,age,config.harvest or 'either')then return {action='harvest',planter=p,config=selection(config)}end
+                if config.autoHarvest~=false and ((config.harvest~='time' and growth>=(tonumber(config.harvestPercent)or 100)/100) or (config.harvest~='full' and age>=(tonumber(config.harvestHours)or 2)*3600))then return {action='harvest',planter=p,config=selection(config)}end
                 return
             end
         end
+        if config.autoPlant==false then return end
         if #plans>=3 then self.status='All three planter slots are occupied';return end
         local ok,stats=pcall(cache.Get,cache)
         local count=ok and stats and stats.Eggs and tonumber(stats.Eggs[config.planter..'Planter'])or 0
         if count<1 then self.status='Selected planter is unavailable';return end
         return {action='plant',config=selection(config)}
+    end
+    function self:decision()
+        local root=ctx.config.nectarSaving
+        if type(root)~='table' or not root.enabled then self.status='Disabled';return end
+        local selections={}
+        local plans=self:read()
+        if not plans then self.status='Waiting for planter data';return end
+        if root.method=='Manual' or root.method=='Cycles' then
+            local slots=root.slots or {}
+            if root.method=='Cycles' then
+                local cycle=tonumber(self.saved.cycle)or 1
+                slots=(root.cycles or {})[cycle]or {}
+                if self.saved.cycleStarted and os.time()-self.saved.cycleStarted>=(tonumber(root.cycleHours)or 2)*3600 then
+                    for _,slot in ipairs(slots)do
+                        for _,plan in ipairs(plans)do
+                            if plan.Type==slot.planter then
+                                local value=selection(root)
+                                for k,v in pairs(slot)do value[k]=v end
+                                value._managed=true
+                                if not root.ignoreSmoking or not plan.Puffshroom then
+                                    return {action='harvest',planter=plan,config=value}
+                                end
+                                self.status='Waiting for smoking planter before cycle change';return
+                            end
+                        end
+                    end
+                    self.saved.cycle=cycle%5+1;self.saved.cycleStarted=os.time()
+                    ctx:writeJson(self.path,self.saved)
+                    slots=(root.cycles or {})[self.saved.cycle]or {}
+                end
+                if not self.saved.cycleStarted then self.saved.cycleStarted=os.time();ctx:writeJson(self.path,self.saved) end
+            end
+            for _,slot in ipairs(slots)do
+                if slot.planter and slot.planter~='None' then
+                    local value=selection(root)
+                    for k,v in pairs(slot)do value[k]=v end
+                    for name,list in pairs(Nectar.fields)do if has(list,value.field)then value.nectar=name end end
+                    selections[#selections+1]=value
+                end
+            end
+        else
+            local names=root.nectars or {root.nectar}
+            local priorities=root.priorities or {}
+            local ordered={}
+            for index,name in ipairs(names)do ordered[index]=name end
+            table.sort(ordered,function(a,b)return (priorities[a]or 99)<(priorities[b]or 99)end)
+            names=ordered
+            local levels={}
+            local buffModule=rs:FindFirstChild('BuffTile')
+            if buffModule then
+                local ok,buffs=pcall(require,buffModule)
+                if ok and type(buffs)=='table' and type(buffs.GetBuffTile)=='function' then
+                    for _,name in ipairs(names)do
+                        local good,tile=pcall(buffs.GetBuffTile,name..' Nectar')
+                        local bg=good and tile and tile.Obj and tile.Obj:FindFirstChild('BG')
+                        local bar=bg and bg:FindFirstChild('Bar')
+                        levels[name]=bar and bar.Size.Y.Scale*24 or 0
+                    end
+                end
+            end
+            for _,name in ipairs(names)do
+                for _,planter in ipairs(root.planters or {root.planter})do
+                    local value=selection(root);value.nectar=name;value.planter=planter
+                    local list=Nectar.fields[name]
+                    if list then
+                        local occupied=false
+                        for _,plan in ipairs(plans)do
+                            local zone=fields.at(plan.Pos)
+                            if zone and has(list,zone.Name)then occupied=true end
+                        end
+                        value._skipPlant=(root.nectars and occupied) or (levels[name]or 0)>=(tonumber((root.minimumHours or {})[name])or 16)
+                        local last=(self.saved.lastFields or {})[name]
+                        value.field=has(list,root.field)and root.field or list[1]
+                        if root.blacklistedFields and has(root.blacklistedFields,value.field)then value.field=nil end
+                        if not value.field or root.rotateFields and value.field==last then
+                            for _,field in ipairs(list)do if field~=last and not has(root.blacklistedFields,field)then value.field=field;break end end
+                        end
+                        if value.field then selections[#selections+1]=value end
+                    end
+                end
+            end
+        end
+        for _,value in ipairs(selections)do
+            local job=self:singleDecision(value)
+            if job and not (job.action=='plant'and value._skipPlant)then job.config._managed=true;return job end
+        end
     end
     function self:step()
         if os.clock()<self.nextCheck or ctx.teleporting or ctx.recovering then return false end
@@ -18420,7 +18508,11 @@ function Nectar.new(ctx,fields,travel,hive)
             if not destination then self.status='Selected field unavailable';return false end
             ctx:setStatus('NECTAR_SAVING',(job.action=='plant'and 'Planting 'or 'Harvesting ')..config.planter)
             if not travel.to(ctx,destination+Vector3.new(0,3,0),12)then self.status='Approach interrupted';return false end
-            if not ctx:alive()or ctx.config.pauseHopping or not sameSelection(ctx.config.nectarSaving,config) then return false end
+            if not ctx:alive()or ctx.config.pauseHopping then return false end
+            local fresh=self:decision()
+            if not fresh or fresh.action~=job.action or fresh.config.planter~=config.planter or fresh.config.field~=config.field then
+                self.status='Settings or planter changed; checking again';return false
+            end
             local current=self:read();if not current then return false end
             local events=rs:FindFirstChild('Events')
             if job.action=='harvest'then
@@ -18435,7 +18527,8 @@ function Nectar.new(ctx,fields,travel,hive)
                 while ctx:alive()and os.clock()<deadline do
                     local plans=self:read();local present=false
                     for _,p in ipairs(plans or {})do if p.ActorID==found.ActorID then present=true end end
-                    if not present then
+                    if plans and not present then
+                        self.saved.lastFields=self.saved.lastFields or {};self.saved.lastFields[config.nectar]=config.field
                         self.saved[config.planter]=nil;ctx:writeJson(self.path,self.saved)
                         self.harvests=(self.harvests or 0)+1;self.status='Harvest confirmed; collecting drops'
                         local lootUntil=os.clock()+5
@@ -18747,7 +18840,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
             self.pageBuilders.sprout=function()
                 sprout:Section({Title='SPROUTS',TextSize=12,TextTransparency=.4})
                 toggle(sprout,'sproutEnabled','Enable Sprout farming','Claim a hive, move to the sprout field, and farm the selected drops.',ctx.config.sprout.enabled,function(value)ctx.config.sprout.enabled=value end)
-                dropdown(sprout,'sproutRarity','Sprout rarities','Select multiple rarities to search for.',{'Common','Rare','Epic','Legendary','Supreme','Gummy'},ctx.config.sprout.selectedRarities or {'Rare'},function(value)ctx.config.sprout.selectedRarities=type(value)=='table'and value or {value};ctx.config.sprout.rarities={};for _,v in ipairs(ctx.config.sprout.selectedRarities)do ctx.config.sprout.rarities[v]=1 end end,true)
+                dropdown(sprout,'sproutRarity','Sprout rarities','Select multiple rarities to search for.',{'Common','Rare','Moon','Gummy','Epic+'},ctx.config.sprout.selectedRarities or {'Rare'},function(value)ctx.config.sprout.selectedRarities=type(value)=='table'and value or {value};ctx.config.sprout.rarities={};for _,v in ipairs(ctx.config.sprout.selectedRarities)do ctx.config.sprout.rarities[v]=1 end end,true)
                 dropdown(sprout,'sproutDrop','Priority drops','Select multiple drops; order is preserved as priority.',{'Ticket','Magic Bean','Glitter','Field Dice','Stinger','Bitterberry','Neonberry'},ctx.config.sprout.selectedDrops or {'Ticket'},function(value)ctx.config.sprout.selectedDrops=type(value)=='table'and value or {value};ctx.config.sprout.priorityDrops={};for i,v in ipairs(ctx.config.sprout.selectedDrops)do ctx.config.sprout.priorityDrops[v]=i end end,true)
                 dropdown(sprout,'sproutSpeed','WalkSpeed','Walking speed during sprout farming.',{'70','80','90','100','110'},tostring(ctx.config.sprout.walkSpeed),function(value)ctx.config.sprout.walkSpeed=tonumber(value)end)
                 toggle(sprout,'sproutOnly','Only selected drops','Ignore every other token until the sprout stops producing drops.',ctx.config.sprout.onlyPriority,function(value)ctx.config.sprout.onlyPriority=value end)
@@ -18764,9 +18857,46 @@ function Options.new(ctx,hud,nectar,performance,ui)
             self.pageBuilders.nectar=function()
                 garden:Section({Title='YOUR NECTAR ROUTINE',TextSize=12,TextTransparency=.4})
                 local config=ctx.config.nectarSaving
-                toggle(garden,'nectar','Maintain nectar','Only the planter you choose is managed. Other planters stay untouched.',config.enabled,function(value)
+                toggle(garden,'nectar','Maintain nectar','Manage selected planters using the chosen method.',config.enabled,function(value)
                     config.enabled=value;if ctx.nectar then ctx.nectar.nextCheck=0 end
                 end)
+                dropdown(garden,'planterMethod','Planter method','Nectar priorities, three manual slots, or five rotating cycles.',{'Nectar','Manual','Cycles'},config.method or 'Nectar',function(value)config.method=value end)
+                dropdown(garden,'nectarPriorities','Nectar priorities','Selected nectars are checked in this order.',nectar.names,config.nectars or {config.nectar},function(value)config.nectars=type(value)=='table'and value or {value}end,true)
+                dropdown(garden,'harvestHours','Harvest hours','Elapsed growing time before harvesting.',{'1','2','4','8','12','24'},tostring(config.harvestHours or 2),function(value)config.harvestHours=tonumber(value)end)
+                dropdown(garden,'harvestPercent','Harvest growth','Growth threshold for percentage harvesting.',{'25','50','75','100'},tostring(config.harvestPercent or 100),function(value)config.harvestPercent=tonumber(value)end)
+                toggle(garden,'planterSmoking','Keep smoking planters','Wait before harvesting a smoking planter.',config.ignoreSmoking==true,function(value)config.ignoreSmoking=value end)
+                toggle(garden,'planterRotation','Rotate nectar fields','Alternate compatible fields after confirmed harvests.',config.rotateFields==true,function(value)config.rotateFields=value end)
+                config.minimumHours=config.minimumHours or {}
+                config.priorities=config.priorities or {}
+                for _,name in ipairs(nectar.names)do
+                    dropdown(garden,'nectarPriority'..name,name..' priority','Lower numbers are checked first.',{'1','2','3','4','5'},tostring(config.priorities[name]or 3),function(value)config.priorities[name]=tonumber(value)end)
+                    dropdown(garden,'nectarMinimum'..name,name..' minimum hours','Maintain this many hours of nectar.',{'0','4','8','12','16','20','24'},tostring(config.minimumHours[name]or 16),function(value)config.minimumHours[name]=tonumber(value)end)
+                end
+                local allFields={}
+                for _,list in pairs(nectar.fields)do for _,name in ipairs(list)do allFields[#allFields+1]=name end end
+                table.sort(allFields)
+                dropdown(garden,'planterBlacklist','Excluded fields','Skip these fields when choosing nectar destinations.',allFields,config.blacklistedFields or {},function(value)config.blacklistedFields=type(value)=='table'and value or {value}end,true)
+                config.slots=config.slots or {}
+                config.cycles=config.cycles or {}
+                local function slotControls(slots,prefix)
+                    for index=1,3 do
+                        slots[index]=slots[index]or {planter='None',field='Dandelion Field'}
+                        local slot=slots[index]
+                        toggle(garden,prefix..index..'Plant',prefix..' auto plant '..index,'Place this planter when absent.',slot.autoPlant~=false,function(value)slot.autoPlant=value end)
+                        toggle(garden,prefix..index..'Harvest',prefix..' auto harvest '..index,'Harvest this planter when due.',slot.autoHarvest~=false,function(value)slot.autoHarvest=value end)
+                        dropdown(garden,prefix..index..'Hours',prefix..' harvest hours '..index,'Growing time before harvesting this slot.',{'1','2','4','8','12','24'},tostring(slot.harvestHours or 2),function(value)slot.harvestHours=tonumber(value)end)
+
+                        local choices={'None'};for _,name in ipairs(nectar.planters)do choices[#choices+1]=name end
+                        dropdown(garden,prefix..index..'Planter',prefix..' planter '..index,'Planter type for this slot.',choices,slot.planter,function(value)slot.planter=value end)
+                        dropdown(garden,prefix..index..'Field',prefix..' field '..index,'Destination for this slot.',allFields,slot.field,function(value)slot.field=value end)
+                    end
+                end
+                slotControls(config.slots,'Manual')
+                for index=1,5 do
+                    config.cycles[index]=config.cycles[index]or {}
+                    slotControls(config.cycles[index],'Cycle '..index)
+                end
+                dropdown(garden,'cycleHours','Cycle hours','Advance to the next of five cycles after this interval.',{'1','2','4','8','12','24'},tostring(config.cycleHours or 2),function(value)config.cycleHours=tonumber(value)end)
                 dropdown(garden,'nectarType','Nectar','Choose the nectar to preserve.',nectar.names,config.nectar,function(value)
                     local fields=nectar.fields[value]
                     if not fields then return end
@@ -19213,6 +19343,68 @@ end
 return Solo
 end)()
 
+modules["shared/sprouts"] = (function()
+local Sprouts={}
+local RARITIES={['Sage green']='Common',['Light grey metallic']='Rare',['Medium blue']='Moon',Alder='Gummy'}
+function Sprouts.new(ctx,fields,travel,walking,hive)
+    local self={}
+    local function position(model)
+        if model:IsA('BasePart')then return model.Position end
+        local part=model.PrimaryPart or model:FindFirstChildWhichIsA('BasePart',true)
+        return part and part.Position
+    end
+    function self:step()
+        local config=ctx.config.sprout
+        if not config or not config.enabled or ctx.teleporting or ctx.recovering then return false end
+        local folder=workspace:FindFirstChild('Sprouts')
+        local target,zone
+        for _,model in ipairs(folder and folder:GetChildren()or {})do
+            local point=position(model)
+            local rarity=model:GetAttribute('Rarity')or (model:IsA('BasePart')and RARITIES[model.BrickColor.Name])or 'Epic+'
+            local allowed=config.rarities and config.rarities[rarity]
+            if not allowed then for _,name in ipairs(config.selectedRarities or {'Rare'})do if name==rarity then allowed=true end end end
+            if point and allowed then target=model;zone=fields.at(point);break end
+        end
+        if not target or not zone then return false end
+        if not hive.claim(ctx)or not travel.to(ctx,zone.Position+Vector3.new(0,3,0),12)then return false end
+        local character=ctx.player.Character
+        local humanoid=character and character:FindFirstChildOfClass('Humanoid')
+        if not humanoid then return false end
+        local speed=humanoid.WalkSpeed
+        humanoid.WalkSpeed=math.clamp(tonumber(config.walkSpeed)or 90,16,110)
+        local deadline=os.clock()+180
+        local lootUntil
+        local ok,err=pcall(function()
+            while ctx:alive()and config.enabled and not ctx.config.pauseHopping and os.clock()<deadline do
+                if not target.Parent then lootUntil=lootUntil or os.clock()+15 end
+                if lootUntil and os.clock()>=lootUntil then break end
+                ctx:setStatus('SPROUT_FARMING',zone.Name)
+                walking:step(zone.Position,{})
+                local root=character:FindFirstChild('HumanoidRootPart')
+                local best,goal
+                for _,data in pairs(walking.eventTokens)do
+                    if data.expires>os.clock()and fields.contains(zone,data.position,2)and root then
+                        local rank=data.drop and config.priorityDrops and config.priorityDrops[data.drop]
+                        if rank or not config.onlyPriority then
+                            local distance=(data.position-root.Position).Magnitude
+                            local score=(rank or 100)*10000+distance
+                            if distance>3 and (not best or score<best)then best=score;goal=data.position end
+                        end
+                    end
+                end
+                if goal then humanoid:MoveTo(goal)end
+                ctx:wait(.15)
+            end
+        end)
+        walking:stop();humanoid.WalkSpeed=speed
+        if not ok then ctx:reportError('sprouts',err)end
+        return true
+    end
+    return self
+end
+return Sprouts
+end)()
+
 modules["shared/travel"] = (function()
 -- One bounded approach owner; restore character physics on success, stop or error.
 local Travel = {}
@@ -19260,14 +19452,39 @@ end)()
 modules["shared/walking"] = (function()
 -- Walking combat observes ordinary collectible/FX events without hooking game code.
 local Walking = {}
-local ICONS = {['2319083910']='impale',['1442700745']='rage',['4528208186']='flame'}
+local ICONS = {['1629547638']='link',['2319083910']='impale',['1442700745']='rage',['4528208186']='flame',['8173559749']='precise'}
+local PRIORITY = {link=1,impale=2,rage=3,flame=4,precise=5}
 function Walking.kind(icon)
     return type(icon)=='string' and ICONS[icon:match('%d+')] or nil
 end
 function Walking.new(ctx,fields,travel)
-    local self={tokens={},flames={},ignored={},nextScan=0,nextMove=0,nextDig=0,pathAt=0,waypoints=nil,steps=0}
+    local self={tokens={},flames={},crosshairs={},eventTokens={},ignored={},nextScan=0,nextMove=0,nextDig=0,pathAt=0,waypoints=nil,steps=0}
     local rs=ctx.services.ReplicatedStorage
     local events=rs:FindFirstChild('Events')
+    local dropIcons={}
+    local eggsModule=rs:FindFirstChild('EggTypes')
+    if eggsModule then
+        local ok,eggs=pcall(require,eggsModule)
+        if ok and type(eggs)=='table' then
+            for _,name in ipairs({'Ticket','Magic Bean','Glitter','Field Dice','Stinger','Bitterberry','Neonberry'})do
+                local iconObject=eggsModule:FindFirstChild(name:gsub(' ','')..'Icon')
+                if iconObject then dropIcons[tostring(iconObject.Texture):match('%d+')or '']=name end
+                local good,definition=pcall(function()return eggs.Get(name:gsub(' ',''))end)
+                if good and type(definition)=='table' then
+                    local icon=tostring(definition.Icon or definition.IconImage or ''):match('%d+')
+                    if icon then dropIcons[icon]=name end
+                end
+            end
+        end
+    end
+    local collectible=events and events:FindFirstChild('CollectibleEvent')
+    if collectible then ctx:connect('walking:collectibles',collectible.OnClientEvent,function(action,data)
+        if type(data)~='table' or data.ID==nil then return end
+        if action=='Collect' then self.eventTokens[data.ID]=nil
+        elseif action=='Spawn' and typeof(data.Pos)=='Vector3' and tonumber(data.Dur) then
+            self.eventTokens[data.ID]={position=data.Pos,kind=Walking.kind(data.Icon),drop=dropIcons[tostring(data.Icon):match('%d+')],expires=os.clock()+math.min(data.Dur,120)}
+        end
+    end) end
     local function token(part)
         if not part:IsA('BasePart') then return end
         local decal=part:FindFirstChild('FrontDecal')or part:FindFirstChildWhichIsA('Decal')
@@ -19284,6 +19501,12 @@ function Walking.new(ctx,fields,travel)
         ctx:connect('walking:removed',folder.ChildRemoved,function(part)self.tokens[part]=nil;self.ignored[part]=nil end)
     end
     local fx=events and events:FindFirstChild('LocalFX')
+    if fx then ctx:connect('walking:crosshairs',fx.OnClientEvent,function(name,data)
+        if name~='LocalTargetPracticeBeam' or type(data)~='table' or data.ID==nil then return end
+        if data.Action=='Make' and data.Player==ctx.player and typeof(data.Pos)=='Vector3' then
+            self.crosshairs[data.ID]={position=data.Pos,expires=os.clock()+2.5}
+        elseif data.Action=='Touch' or data.Action=='Destroy' then self.crosshairs[data.ID]=nil end
+    end) end
     if fx then ctx:connect('walking:flames',fx.OnClientEvent,function(name,data)
         if name~='LocalFlames'or type(data)~='table'or data.A~='N'or data.PID~=ctx.player.UserId or typeof(data.P)~='Vector3' then return end
         if not self.flames[data.P]then
@@ -19360,16 +19583,31 @@ function Walking.new(ctx,fields,travel)
         if os.clock()<self.nextMove then return true end
         self.nextMove=os.clock()+0.35
         local goal,best,selected
+        for id,data in pairs(self.eventTokens)do
+            if data.expires<=os.clock()then self.eventTokens[id]=nil
+            elseif data.kind and fields.contains(zone,data.position,2)and not dangerous(data.position,hazards)then
+                local distance=(root.Position-data.position).Magnitude
+                local score=PRIORITY[data.kind]*10000+distance
+                if distance>3 and (not best or score<best)then goal,best=data.position,score end
+            end
+        end
         for part,data in pairs(self.tokens)do
             if not part.Parent or os.clock()-data.at>25 then self.tokens[part]=nil;self.ignored[part]=nil
             elseif fields.contains(zone,part.Position,2)and math.abs(root.Position.Y-part.Position.Y)<10 and not dangerous(part.Position,hazards)
                 and (not self.ignored[part]or self.ignored[part]<os.clock())then
                 local d=(root.Position-part.Position).Magnitude
-                local score=d-(data.kind=='impale'and 55 or data.kind=='rage'and 30 or 15)
+                local score=PRIORITY[data.kind]*10000+d
                 if not best or score<best then goal,best,selected=part.Position,score,part end
             end
         end
         if selected and (goal-root.Position).Magnitude<4 then self.ignored[selected]=os.clock()+2;self.collectedAttempts=(self.collectedAttempts or 0)+1 end
+        for id,data in pairs(self.crosshairs)do
+            if data.expires<=os.clock()then self.crosshairs[id]=nil
+            elseif fields.contains(zone,data.position,2)and not dangerous(data.position,hazards)then
+                local score=50000+(root.Position-data.position).Magnitude
+                if not best or score<best then goal,best,selected=data.position,score,nil end
+            end
+        end
         if not goal then
             local angle=os.clock()*0.45
             goal=target+Vector3.new(math.cos(angle)*15,0,math.sin(angle)*15)
@@ -19435,6 +19673,7 @@ local fields, travel = modules["shared/fields"], modules["shared/travel"]
 local walking = modules["shared/walking"].new(ctx, fields, travel)
 local nectar = modules["shared/nectar"].new(ctx, fields, travel, modules["shared/hive"])
 ctx.walking = walking
+local sprouts=modules["shared/sprouts"].new(ctx,fields,travel,walking,modules["shared/hive"])
 local solo=modules["shared/solo"] and modules["shared/solo"].new(ctx,watcher,modules["shared/search_settings"])
 local resume = ctx:resume()
 local stats = ctx:readJson("vichop_stats.json") or ctx:readJson("vichop_stats.json.tmp") or {}
@@ -19858,6 +20097,7 @@ local function controllerStep()
             end
         else
             if nectar:step() then return end
+            if sprouts:step() then return end
             ctx:setStatus("SEARCHING", "Waiting for a live target")
             local result = ctx:rpc("claim", {requestId = ctx:id()}, 2)
             if result and result.ok and result.jobId then

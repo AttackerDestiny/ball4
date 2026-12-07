@@ -14,6 +14,7 @@ local fields, travel = modules["shared/fields"], modules["shared/travel"]
 local walking = modules["shared/walking"].new(ctx, fields, travel)
 local nectar = modules["shared/nectar"].new(ctx, fields, travel, modules["shared/hive"])
 ctx.walking = walking
+local sprouts=modules["shared/sprouts"].new(ctx,fields,travel,walking,modules["shared/hive"])
 local solo=modules["shared/solo"] and modules["shared/solo"].new(ctx,watcher,modules["shared/search_settings"])
 local resume = ctx:resume()
 local stats = ctx:readJson("vichop_stats.json") or ctx:readJson("vichop_stats.json.tmp") or {}
@@ -437,6 +438,7 @@ local function controllerStep()
             end
         else
             if nectar:step() then return end
+            if sprouts:step() then return end
             ctx:setStatus("SEARCHING", "Waiting for a live target")
             local result = ctx:rpc("claim", {requestId = ctx:id()}, 2)
             if result and result.ok and result.jobId then

@@ -1,3 +1,15 @@
+# Ball4
+
+Atlas-informed planter management, token collection, and precise crosshair tracking integrated into Vichop.
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AttackerDestiny/ball4/main/loader.lua?v=" .. os.time()))()
+```
+
+Uses the existing Vichop coordination backend and enrollment loader. Choose your room and role in the interface. Nectar settings include Manual slots, five timed cycles, nectar priorities and minimum hours, allowed planters, excluded fields, smoking protection and field rotation. Sprouts uses Atlas collectible events and rarity colors. Live Android gameplay has yet to be validated.
+
+The implementation below does not yet include Atlas monthly reward routes, field degradation ranking, or per-slot multiple-field rotation. Those remain outstanding from the full Atlas planter port.
+
 # Vichop
 
 Vichop runs a Bee Swarm Simulator searcher and killer from two automatic Lua loaders. Each loader enrolls that account, saves its configuration and role script, starts the role, and sets up continuation after teleports.

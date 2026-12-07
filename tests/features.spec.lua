@@ -6,7 +6,7 @@ local function test(name,fn)fn();count=count+1;print('ok '..count..' - '..name)e
 local function copy(t)local a={}for k,v in pairs(t)do a[k]=v end return a end
 local base={enabled=true,nectar='Comforting',planter='Paper',field='Dandelion Field',harvest='either'}
 test('nectar selection rejects mismatched fields and unsupported modes',function()
- assert(nectar.validate(base));local c=copy(base);c.field='Cactus Field';assert(not nectar.validate(c));c=copy(base);c.harvest='cycle';assert(not nectar.validate(c));c=copy(base);c.planter='Festive';assert(not nectar.validate(c))
+ assert(nectar.validate(base));local c=copy(base);c.field='Cactus Field';assert(not nectar.validate(c));c=copy(base);c.harvest='cycle';assert(not nectar.validate(c));c=copy(base);c.planter='Festive';assert(nectar.validate(c))
 end)
 test('two-hour and full-growth harvest triggers are independent',function()
  assert(not nectar.due(.9,7199,'either'));assert(nectar.due(.1,7200,'either'));assert(nectar.due(1,10,'either'))
@@ -55,3 +55,18 @@ test('persisted age survives reconnect and growth reset starts a new lifecycle',
  assert(self:decision()==nil and self.saved.Paper.plantedAt>9000)
 end)
 print('Passed '..count..' feature decision tests')
+
+test('manual slots fill a later available planter and respect auto plant',function()
+ local self,ctx=fixture({}, {PlasticPlanter=1})
+ ctx.config.nectarSaving.method='Manual'
+ ctx.config.nectarSaving.slots={{planter='Paper',field='Dandelion Field'},{planter='Plastic',field='Clover Field'}}
+ local job=self:decision();assert(job and job.config.planter=='Plastic')
+ ctx.config.nectarSaving.slots[2].autoPlant=false;assert(self:decision()==nil)
+end)
+test('cycle transition harvests the old planter before advancing',function()
+ local self,ctx=fixture({{Type='Paper',IsMine=true,Active=true,GrowthPercent=.2,Pos='Dandelion Field',ActorID=44}},nil,{cycle=1,cycleStarted=1})
+ ctx.config.nectarSaving.method='Cycles';ctx.config.nectarSaving.cycleHours=1
+ ctx.config.nectarSaving.cycles={{{planter='Paper',field='Dandelion Field'}},{{planter='Plastic',field='Clover Field'}}}
+ local job=self:decision();assert(job and job.action=='harvest'and job.planter.ActorID==44)
+ assert(self.saved.cycle==1)
+end)

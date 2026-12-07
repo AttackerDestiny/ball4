@@ -1,13 +1,38 @@
 -- Walking combat observes ordinary collectible/FX events without hooking game code.
 local Walking = {}
-local ICONS = {['2319083910']='impale',['1442700745']='rage',['4528208186']='flame'}
+local ICONS = {['1629547638']='link',['2319083910']='impale',['1442700745']='rage',['4528208186']='flame',['8173559749']='precise'}
+local PRIORITY = {link=1,impale=2,rage=3,flame=4,precise=5}
 function Walking.kind(icon)
     return type(icon)=='string' and ICONS[icon:match('%d+')] or nil
 end
 function Walking.new(ctx,fields,travel)
-    local self={tokens={},flames={},ignored={},nextScan=0,nextMove=0,nextDig=0,pathAt=0,waypoints=nil,steps=0}
+    local self={tokens={},flames={},crosshairs={},eventTokens={},ignored={},nextScan=0,nextMove=0,nextDig=0,pathAt=0,waypoints=nil,steps=0}
     local rs=ctx.services.ReplicatedStorage
     local events=rs:FindFirstChild('Events')
+    local dropIcons={}
+    local eggsModule=rs:FindFirstChild('EggTypes')
+    if eggsModule then
+        local ok,eggs=pcall(require,eggsModule)
+        if ok and type(eggs)=='table' then
+            for _,name in ipairs({'Ticket','Magic Bean','Glitter','Field Dice','Stinger','Bitterberry','Neonberry'})do
+                local iconObject=eggsModule:FindFirstChild(name:gsub(' ','')..'Icon')
+                if iconObject then dropIcons[tostring(iconObject.Texture):match('%d+')or '']=name end
+                local good,definition=pcall(function()return eggs.Get(name:gsub(' ',''))end)
+                if good and type(definition)=='table' then
+                    local icon=tostring(definition.Icon or definition.IconImage or ''):match('%d+')
+                    if icon then dropIcons[icon]=name end
+                end
+            end
+        end
+    end
+    local collectible=events and events:FindFirstChild('CollectibleEvent')
+    if collectible then ctx:connect('walking:collectibles',collectible.OnClientEvent,function(action,data)
+        if type(data)~='table' or data.ID==nil then return end
+        if action=='Collect' then self.eventTokens[data.ID]=nil
+        elseif action=='Spawn' and typeof(data.Pos)=='Vector3' and tonumber(data.Dur) then
+            self.eventTokens[data.ID]={position=data.Pos,kind=Walking.kind(data.Icon),drop=dropIcons[tostring(data.Icon):match('%d+')],expires=os.clock()+math.min(data.Dur,120)}
+        end
+    end) end
     local function token(part)
         if not part:IsA('BasePart') then return end
         local decal=part:FindFirstChild('FrontDecal')or part:FindFirstChildWhichIsA('Decal')
@@ -24,6 +49,12 @@ function Walking.new(ctx,fields,travel)
         ctx:connect('walking:removed',folder.ChildRemoved,function(part)self.tokens[part]=nil;self.ignored[part]=nil end)
     end
     local fx=events and events:FindFirstChild('LocalFX')
+    if fx then ctx:connect('walking:crosshairs',fx.OnClientEvent,function(name,data)
+        if name~='LocalTargetPracticeBeam' or type(data)~='table' or data.ID==nil then return end
+        if data.Action=='Make' and data.Player==ctx.player and typeof(data.Pos)=='Vector3' then
+            self.crosshairs[data.ID]={position=data.Pos,expires=os.clock()+2.5}
+        elseif data.Action=='Touch' or data.Action=='Destroy' then self.crosshairs[data.ID]=nil end
+    end) end
     if fx then ctx:connect('walking:flames',fx.OnClientEvent,function(name,data)
         if name~='LocalFlames'or type(data)~='table'or data.A~='N'or data.PID~=ctx.player.UserId or typeof(data.P)~='Vector3' then return end
         if not self.flames[data.P]then
@@ -100,16 +131,31 @@ function Walking.new(ctx,fields,travel)
         if os.clock()<self.nextMove then return true end
         self.nextMove=os.clock()+0.35
         local goal,best,selected
+        for id,data in pairs(self.eventTokens)do
+            if data.expires<=os.clock()then self.eventTokens[id]=nil
+            elseif data.kind and fields.contains(zone,data.position,2)and not dangerous(data.position,hazards)then
+                local distance=(root.Position-data.position).Magnitude
+                local score=PRIORITY[data.kind]*10000+distance
+                if distance>3 and (not best or score<best)then goal,best=data.position,score end
+            end
+        end
         for part,data in pairs(self.tokens)do
             if not part.Parent or os.clock()-data.at>25 then self.tokens[part]=nil;self.ignored[part]=nil
             elseif fields.contains(zone,part.Position,2)and math.abs(root.Position.Y-part.Position.Y)<10 and not dangerous(part.Position,hazards)
                 and (not self.ignored[part]or self.ignored[part]<os.clock())then
                 local d=(root.Position-part.Position).Magnitude
-                local score=d-(data.kind=='impale'and 55 or data.kind=='rage'and 30 or 15)
+                local score=PRIORITY[data.kind]*10000+d
                 if not best or score<best then goal,best,selected=part.Position,score,part end
             end
         end
         if selected and (goal-root.Position).Magnitude<4 then self.ignored[selected]=os.clock()+2;self.collectedAttempts=(self.collectedAttempts or 0)+1 end
+        for id,data in pairs(self.crosshairs)do
+            if data.expires<=os.clock()then self.crosshairs[id]=nil
+            elseif fields.contains(zone,data.position,2)and not dangerous(data.position,hazards)then
+                local score=50000+(root.Position-data.position).Magnitude
+                if not best or score<best then goal,best,selected=data.position,score,nil end
+            end
+        end
         if not goal then
             local angle=os.clock()*0.45
             goal=target+Vector3.new(math.cos(angle)*15,0,math.sin(angle)*15)

@@ -14,7 +14,7 @@ def bundle(role: str) -> str:
         fence += "="
     sections.append('modules["vendor/windui"] = function()\nlocal source = [' + fence + '[\n' + vendor + ']' + fence + ']\nreturn assert(loadstring(source, "Vichop/WindUI"))()\nend\n')
     for path in sorted((ROOT / "src" / "shared").glob("*.lua")):
-        if role == "searcher" and path.stem in {"hive", "rewards", "fields", "walking", "nectar", "travel", "solo", "session"}:
+        if role == "searcher" and path.stem in {"hive", "rewards", "fields", "walking", "nectar", "travel", "solo", "session", "sprouts"}:
             continue
         name = path.relative_to(ROOT / "src").with_suffix("").as_posix()
         sections.append(f'\nmodules["{name}"] = (function()\n{path.read_text().rstrip()}\nend)()\n')
