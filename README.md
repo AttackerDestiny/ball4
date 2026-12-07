@@ -104,6 +104,6 @@ loadstring(game:HttpGet("https://wzmtrhfcogpxiekknvjk.supabase.co/storage/v1/obj
 
 Choose the role and enter the same room key in `Room & accounts`. Existing role loader URLs remain compatibility aliases.
 
-### Executor-safe hive approach
+### Hive approach and connection recovery
 
-Hive claiming uses bounded Humanoid movement with no TweenService tween or root anchoring. This is a mitigation for the freeze reported in Arceus X during `CLAIMING_HIVE` while retaining ownership verification, collision cleanup and timeout handling. Opiumware remains compatible.
+Hive claiming tweens directly to the nearest available platform at 90 studs/second by default (`hiveTweenSpeed`, clamped to 25–150). It restores character physics before sending one claim request and waits for ownership. Opening the interface builds only the selected page and yields between controls; other pages are cached after their first selection. Auto rejoin is enabled by default, detects localized connection-error prompts, and retries even if character loading failed. It requires Roblox and the executor to remain responsive.

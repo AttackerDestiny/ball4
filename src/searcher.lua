@@ -258,7 +258,7 @@ end
 
 ctx:watchDisconnect(function(token)
     ctx:setStatus("RECOVERING", "Rejoining after connection loss")
-    while token.alive() do
+    while token.alive() and ctx.config.autoRejoin~=false do
         if state.departed and state.currentToken then
             cancelDeparture()
         end

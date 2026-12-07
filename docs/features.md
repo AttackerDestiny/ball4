@@ -47,3 +47,10 @@ The comparison without Android MCP startup also reproduced the recursive startup
 The verified Autoexec comparison made more arrivals but later stalled at a hive pathfinding checkpoint. Arceus hive approach now uses one root-position update before the single verified claim; it skips pathfinding, TweenService, anchoring and collision rewriting. Other executors retain ordinary Humanoid/pathfinding approach. This is an executor-specific mitigation; sustained claim/hop stability remains under test.
 
 A fresh Arceus direct-approach test moved from 59 studs away, fired exactly one remote and verified ownership after 2.67 seconds. MCP remained responsive after settling. Main was resumed for another hop; this single claim result does not establish long-run stability.
+
+
+## December 6: UI opening, reconnect and hive approach
+
+The interface now builds only the selected page, yields between controls, and caches completed pages. Connection recovery checks error events and the visible native ErrorPrompt without relying on its language. Rejoin bypasses character/loading gates while preserving retry backoff, request draining, cached continuation, claims and pending outcomes. Auto rejoin starts enabled and can be disabled in Performance. It cannot restart a frozen or terminated Roblox process. Hive claiming now uses a direct tween on all executors, with bounded duration, cancellation cleanup and a single verified claim request.
+
+Focused Lua simulations cover page selection/caching, early-loading reconnect, localized prompts, duplicate recovery, tween cancellation, and ownership verification. Luau compilation passed. No Roblox client was connected for live validation of this update.

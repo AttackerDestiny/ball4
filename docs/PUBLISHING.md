@@ -4,9 +4,9 @@ Use `loaders/vichop.lua` once on Main and every Searcher. It opens the shared Vi
 
 WindUI is vendored at a pinned MIT commit with local icons and no runtime analytics/download. The unified UI includes Windy, Sprouts, Mondo, Combat, Nectar and Performance tabs. Mobile controls use responsive tabs and large tap targets.
 
-The hive claim path uses bounded Humanoid movement without TweenService/root anchoring for Arceus X compatibility. Private credentials, room keys, device identities, and local executor files are excluded.
+The hive claim path uses a direct, bounded tween to the platform, restores character physics, then verifies one claim request. Private credentials, room keys, device identities, and local executor files are excluded.
 
-The latest Arceus X compatibility update caches the unified loader before room setup and uses a bounded Humanoid hive approach without root anchoring or TweenService.
+The unified loader is cached before room setup. UI pages build on first selection with frame yields between controls. Auto rejoin polls the native error prompt as well as error events, including localized Error 2 prompts and failures before character loading; disable it from Performance if needed. A frozen or terminated Roblox process still requires restarting externally. These changes passed focused Lua behavior and Luau compilation checks; no live Roblox client was connected for this update. Republish the loader URLs and execute the loader again to install the client changes.
 
 If Searcher stays at **Waiting for shared server pool**, apply the eligible-discovery migration to the existing backend:
 

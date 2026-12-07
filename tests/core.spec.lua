@@ -30,6 +30,7 @@ local function fixture(handler)
         FindFirstChildOfClass = function(_, name) return name == "PlayerGui" and playerGui or nil end}
     local teleportService = {TeleportInitFailed = signal()}
     local services = {HttpService = http, Players = {LocalPlayer = player}, TeleportService = teleportService,
+        CoreGui = {FindFirstChild = function()return nil end},
         GuiService = {ErrorMessageChanged = signal(), GetErrorMessage = function() return "" end}}
     local config = {url = "https://example.supabase.co", key = "sb_publishable_demo", token = string.rep("private", 8)}
     local env = {VICHOP_CONFIG = config}
@@ -505,6 +506,74 @@ test("killer cannot hop again during early arrival even with replicated characte
         ctx:wait(8.05)
         assert(ctx:readyForTeleport())
         ctx:stop("test")
+    end)
+end)
+
+test("disconnect already visible at startup recovers once across repeated notifications",function()
+    local f=fixture(function()error("no request expected")end)
+    f.services.GuiService.GetErrorMessage=function()return 'Connection lost' end
+    local attempts=0
+    f.run(function()
+        local ctx=assert(f.core.new('searcher'))
+        ctx:watchDisconnect(function(token)
+            attempts=attempts+1
+            ctx:wait(3)
+            assert(token.alive())
+        end)
+        ctx:wait(.2)
+        f.services.GuiService.ErrorMessageChanged:fire()
+        ctx:wait(1.5)
+        assert(attempts==1)
+        ctx:stop('test')
+    end)
+end)
+
+test("localized native prompt recovers a stalled teleport without loaded game or character",function()
+    local f=fixture(function()error('no request expected')end)
+    local prompt={Visible=true,Text='Không thể kết nối với trải nghiệm (Mã Lỗi: 2)'}
+    local overlay={Visible=true,FindFirstChild=function(_,name)return name=='ErrorPrompt' and prompt end}
+    local prompts={Enabled=true,FindFirstChild=function(_,name)return name=='promptOverlay' and overlay end}
+    f.services.CoreGui.FindFirstChild=function(_,name)return name=='RobloxPromptGui' and prompts end
+    f.sandbox.game.IsLoaded=function()return false end
+    f.services.Players.LocalPlayer.Character=nil
+    local teleports,queued=0,0
+    f.env.VICHOP_CONFIG.queueOnTeleport=true
+    f.sandbox.queue_on_teleport=function()queued=queued+1 end
+    f.services.TeleportService.TeleportToPlaceInstance=function(_,place,destination,_,_,data)
+        assert(place==1537690962 and destination=='server-a')
+        assert(data.rejoin and data.claim.eventId=='event' and data.pendingOutcome.requestId=='outcome')
+        teleports=teleports+1
+        f.services.Players.LocalPlayer.OnTeleport:fire('InProgress')
+    end
+    f.run(function()
+        local ctx=assert(f.core.new('killer'))
+        ctx.teleporting=true
+        ctx:watchDisconnect(function()
+            assert(ctx:teleport('server-a',{rejoin=true,claim={eventId='event'},pendingOutcome={requestId='outcome'}}))
+            ctx:stop('test')
+        end)
+        ctx:wait(.2)
+        assert(teleports==1 and queued==1)
+        local resume=f.http:JSONDecode(f.files[ctx.resumePath])
+        assert(resume.pendingOutcome.requestId=='outcome' and resume.claim.eventId=='event')
+    end)
+end)
+
+test("hidden prompts and disabled auto rejoin do not start recovery",function()
+    local f=fixture(function()error('no request expected')end)
+    local prompt={Visible=false}
+    local overlay={Visible=true,FindFirstChild=function()return prompt end}
+    f.services.CoreGui.FindFirstChild=function()return {Enabled=true,FindFirstChild=function()return overlay end}end
+    local attempts=0
+    f.run(function()
+        local ctx=assert(f.core.new('searcher'))
+        ctx:watchDisconnect(function()attempts=attempts+1;ctx:stop('test')end)
+        ctx:wait(1.1);assert(attempts==0)
+        ctx.config.autoRejoin=false;prompt.Visible=true
+        f.services.GuiService.ErrorMessageChanged:fire()
+        ctx:wait(1.1);assert(attempts==0)
+        ctx.config.autoRejoin=true
+        ctx:wait(1.1);assert(attempts==1)
     end)
 end)
 

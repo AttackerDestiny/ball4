@@ -1,4 +1,4 @@
--- Ordinary hive approach; one claim request followed by replication settling.
+-- Direct hive tween; one verified claim request followed by replication settling.
 local Hive = {}
 local function checkpoint(ctx,stage,values)
     if type(ctx.checkpoint)=="function"then ctx:checkpoint(stage,values)end
@@ -42,7 +42,7 @@ local function restore(ctx, record)
     ctx:disconnect("hive:part")
     if record.tween then
         -- Disconnect first: a cancellation event must not overwrite success.
-        if not record.finished then pcall(record.tween.Cancel, record.tween) end
+        pcall(record.tween.Cancel, record.tween)
         pcall(record.tween.Destroy, record.tween)
         record.tween = nil
     end
@@ -140,51 +140,24 @@ function Hive.claim(ctx)
                 if record.collisions[item] == nil then record.collisions[item] = item.CanCollide end
                 item.CanCollide = false
             end
-            -- MoveTo needs normal ground collision; never rewrite a character
-            -- while the game is attaching the hive's bee models.
             checkpoint(ctx,"hive_approach",{distance=distance})
-            -- Arceus X can freeze when TweenService, root anchoring and an
-            -- executor callback overlap. Use ordinary Humanoid movement for
-            -- the hive approach; it yields through the game scheduler.
-            humanoid.AutoRotate = true
-            pcall(function() humanoid.WalkSpeed = math.clamp(tonumber(ctx.config.hiveWalkSpeed) or 70, 16, 100) end)
-            local destination = part.Position + Vector3.new(0, 3.25, 0)
-            local untilClock = math.min(deadline, os.clock() + math.clamp(distance / math.clamp(tonumber(ctx.config.hiveWalkSpeed) or 70, 16, 100) + 5, 5, 12))
-            local identify=identifyexecutor or getexecutorname
-            local detected,name=pcall(identify or function()return ''end)
-            local direct=detected and type(name)=='string'and name:lower():find('arceus',1,true)~=nil
-            if direct then
-                checkpoint(ctx,"hive_position_before")
-                root.CFrame=part.CFrame*CFrame.new(0,3.25,0)
-                ctx:wait(.3)
-                checkpoint(ctx,"hive_position_after")
+            local destination = part.CFrame * CFrame.new(0, 3.25, 0)
+            local speed = math.clamp(tonumber(ctx.config.hiveTweenSpeed) or 90, 25, 150)
+            local duration = math.clamp((root.Position - destination.Position).Magnitude / speed, 0.1, 12)
+            if distance > 8 then
+                humanoid.AutoRotate = false
+                root.Anchored = true
+                for _,item in ipairs(partsOf(model)) do noclip(item) end
+                ctx:connect("hive:part", model.DescendantAdded, noclip)
+                record.tween = ctx.services.TweenService:Create(root,
+                    TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = destination})
+                record.tween:Play()
             end
-            local waypoints,waypoint
-            if game and not direct then
-                local pathOk,path=pcall(function()return game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true})end)
-                if pathOk then
-                    checkpoint(ctx,"hive_pathfinding")
-                    local computed=pcall(path.ComputeAsync,path,root.Position,destination)
-                    if computed and path.Status==Enum.PathStatus.Success then waypoints=path:GetWaypoints();waypoint=2 end
-                    pcall(path.Destroy,path)
-                end
-            end
-            local nextMove = 0
+            local untilClock = math.min(deadline, os.clock() + duration + 0.75)
             while ctx:alive() and ctx.player.Character == model and humanoid.Health > 0
-                and os.clock() < untilClock do
-                if os.clock() >= nextMove then
-                    local goal=destination
-                    if waypoints and waypoints[waypoint]then
-                        local node=waypoints[waypoint]
-                        if (root.Position-node.Position).Magnitude<5 then waypoint=waypoint+1;node=waypoints[waypoint]end
-                        if node then goal=node.Position;if node.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end end
-                    end
-                    pcall(function() humanoid:MoveTo(goal) end)
-                    nextMove = os.clock() + 0.25
-                end
-                local close = root.Parent and (root.Position - part.Position).Magnitude <= 8
-                if close then record.finished = true; break end
-                ctx:wait(0.08)
+                and root.Parent and part.Parent and available(platform,hive) and os.clock() < untilClock do
+                if (root.Position - part.Position).Magnitude <= 8 then record.finished = true; break end
+                ctx:wait(0.05)
             end
             debug.finished = record.finished
             debug.rootDistance = root.Parent and math.floor((root.Position - part.Position).Magnitude + 0.5) or nil

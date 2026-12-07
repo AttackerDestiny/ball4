@@ -358,7 +358,7 @@ ctx:watchDisconnect(function(token)
     checkpoint()
     endFight()
     ctx:setStatus("RECONNECTING", "Restoring current server")
-    while token.alive() do
+    while token.alive() and ctx.config.autoRejoin~=false do
         local started, failure = ctx:teleport(game.JobId, {claim = ctx.currentClaim, sessionId = stats.sessionId,
             pendingOutcome = ctx.pendingOutcome, rejoin = true})
         if started then
@@ -367,6 +367,7 @@ ctx:watchDisconnect(function(token)
         end
         ctx:wait(type(failure) == "table" and failure.retryDelay or 2)
     end
+    ctx.recovering=false
 end)
 ctx:spawn("hud", function(token)
     while token.alive() do

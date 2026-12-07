@@ -3,6 +3,7 @@ local Interface=assert(loadfile('src/shared/interface.lua'))()
 local function fixture(role)
  local ctx={role=role or 'killer',config={killMode='fly',nectarSaving={enabled=false,nectar='Comforting',planter='Paper',field='Dandelion Field',harvest='either'}},events={},saves=0,tasks={},cleanups={}}
  function ctx:alive()return true end
+ function ctx:wait()self.yields=(self.yields or 0)+1;return true end
  function ctx:connect(k,_,fn)self.events[k]=fn end
  function ctx:disconnect(k)self.events[k]=nil end
  function ctx:cancel(k)self.tasks[k]=nil end
@@ -23,7 +24,9 @@ local function fixture(role)
   return v
  end
  local wnd={UIElements={Main={},MainBar={},SideBarContainer={}}}
- function wnd:Tab()return setmetatable({},{__index=tab})end
+ local tabCount=0
+ wnd.TabModule={OnChange=function(self,fn)self.changed=fn end}
+ function wnd:Tab()tabCount=tabCount+1;local page=setmetatable({Index=tabCount},{__index=tab});function page:Select()self.selected=true;if wnd.TabModule.changed then wnd.TabModule.changed(self.Index)end end;return page end
  function wnd:SetSize(size)self.size=size end
  function wnd:OnClose(fn)self.onClose=fn end
  function wnd:Destroy()self.destroyed=true end
@@ -45,26 +48,26 @@ test('library is lazy and repeated opening uses one window',function()
  local f=fixture();assert(f.calls()==0);f.ui:open();assert(f.calls()==1 and f.ui.window and not f.ui.lastError,f.ui.lastError);f.ui:open();assert(f.calls()==1)
 end)
 test('nectar dropdown refreshes compatible fields and persists selection',function()
- local f=fixture();f.ui:open();f.ui.controls.nectarType.config.Callback('Invigorating');assert(f.ctx.config.nectarSaving.nectar=='Invigorating');assert(f.ctx.config.nectarSaving.field=='Clover Field');assert(f.ui.controls.field.values[1]=='Clover Field');assert(f.ctx.saves==1)
+ local f=fixture();f.ui:open();f.ui:selectPage('nectar');f.ui.controls.nectarType.config.Callback('Invigorating');assert(f.ctx.config.nectarSaving.nectar=='Invigorating');assert(f.ctx.config.nectarSaving.field=='Clover Field');assert(f.ui.controls.field.values[1]=='Clover Field');assert(f.ctx.saves==1)
 end)
 test('combat, harvest and frame controls store values rather than cycling',function()
- local f=fixture();f.ui:open();f.ui.controls.mode.config.Callback('Walk in field');f.ui.controls.harvest.config.Callback('Full growth only');f.ui.controls.fps.config.Callback('20 FPS');assert(f.ctx.config.killMode=='walk'and f.ctx.config.nectarSaving.harvest=='full'and f.ctx.config.fpsLimit==20)
+ local f=fixture();f.ui:open();f.ui:selectPage('combat');f.ui:selectPage('nectar');f.ui:selectPage('performance');f.ui.controls.mode.config.Callback('Walk in field');f.ui.controls.harvest.config.Callback('Full growth only');f.ui.controls.fps.config.Callback('20 FPS');assert(f.ctx.config.killMode=='walk'and f.ctx.config.nectarSaving.harvest=='full'and f.ctx.config.fpsLimit==20)
 end)
 test('run and quality switches map directly to existing runtime settings',function()
- local f=fixture();f.ui:open();f.ui.controls.running.config.Callback(false);f.ui.controls.quality.config.Callback(false);assert(f.ctx.config.pauseHopping and f.ctx.config.lowQuality==false and f.perf.value==false)
+ local f=fixture();f.ui:open();f.ui:selectPage('performance');f.ui.controls.running.config.Callback(false);f.ui.controls.quality.config.Callback(false);assert(f.ctx.config.pauseHopping and f.ctx.config.lowQuality==false and f.perf.value==false)
 end)
 test('searcher gets overview and performance without killer controls',function()
  local f=fixture('searcher');f.ui:open();assert(f.ui.tabs.overview and f.ui.tabs.performance and not f.ui.tabs.combat and not f.ui.controls.nectar)
 end)
 test('cleanup disconnects library and rejects stale control callbacks',function()
- local f=fixture();f.ui:open();f.ui:destroy();assert(f.wnd.destroyed and f.disconnects()==1);local saves=f.ctx.saves;f.ui.controls.mode.config.Callback('Walk in field');assert(f.ctx.saves==saves)
+ local f=fixture();f.ui:open();f.ui:selectPage('combat');f.ui:destroy();assert(f.wnd.destroyed and f.disconnects()==1);local saves=f.ctx.saves;f.ui.controls.mode.config.Callback('Walk in field');assert(f.ctx.saves==saves)
 end)
 test('portrait and landscape layouts fit without shrinking tap targets',function()
  for _,size in ipairs({{360,800},{800,360},{1280,720},{320,568}})do local l=Interface.layout(size[1],size[2]);assert(l.width<=size[1]-24 and l.height<=size[2]-40 and l.minTap>=44)end
  assert(Interface.layout(360,800).compact and Interface.layout(360,800).sidebar==0);assert(not Interface.layout(1280,720).compact)
 end)
 test('compact dropdowns stack below labels and restore beside labels on wide layouts',function()
- local f=fixture();f.ui:open();local control=f.ui.controls.field
+ local f=fixture();f.ui:open();f.ui:selectPage('nectar');local control=f.ui.controls.field
  f.viewport.X=360;f.viewport.Y=800;f.ui:resize()
  assert(control.UIElements.Dropdown.Parent==control.DropdownFrame.UIElements.Container)
  assert(control.UIElements.Dropdown.Size.xscale==1 and control.UIElements.Dropdown.Size.y==44)
@@ -72,5 +75,16 @@ test('compact dropdowns stack below labels and restore beside labels on wide lay
  f.viewport.X=900;f.viewport.Y=700;f.ui:resize()
  assert(control.UIElements.Dropdown.Parent==control.DropdownFrame.UIElements.Main)
  assert(control.UIElements.Dropdown.Size.width==190 and f.wnd.UIElements.SideBarContainer.Visible)
+end)
+test('opening builds the visible page, while sidebar selection builds and caches hidden pages',function()
+ local f=fixture();f.ui:open()
+ assert(f.ui.pageReady.overview and f.ui.controls.status)
+ assert(not f.ui.controls.windyMin and not f.ui.controls.planter and not f.ui.controls.fps)
+ assert((f.ctx.yields or 0)>0,'UI construction must yield to rendering')
+ f.ui.tabs.windy:Select()
+ assert(f.ui.pageReady.windy and f.ui.controls.windyMin and not f.ui.controls.planter)
+ local control=f.ui.controls.windyMin
+ f.ui:selectPage('windy');f.ui:open()
+ assert(f.ui.controls.windyMin==control and f.calls()==1)
 end)
 print('Passed '..n..' premium interface checks')

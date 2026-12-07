@@ -1,4 +1,4 @@
--- Vichop's WindUI application. Construct only when opened; cached code needs no HTTP.
+-- Build the window on open and each page on first selection.
 local Options={}
 local MODE={['Fly above']='fly',['Walk in field']='walk'}
 local HARVEST={['2 hours or full growth']='either',['Every 2 hours']='time',['Full growth only']='full'}
@@ -29,10 +29,39 @@ function Options.new(ctx,hud,nectar,performance,ui)
         self.saved=good and 'Saved on this account' or 'Session only · file save unavailable'
     end
     local function callback(fn)
+        local page=self.buildingPage
         return function(value)
-            if not self.alive or not ctx:alive()or self.initializing or self.adjusting then return end
+            if not self.alive or not ctx:alive()or self.initializing or self.adjusting or (page and not self.pageReady[page]) then return end
             fn(value);save();self:refresh()
         end
+    end
+    self.pageBuilders,self.pageReady,self.pageQueued,self.pageQueue={},{},{},{}
+    function self:loadPage(key)
+        if not self.alive or self.pageReady[key] or self.pageQueued[key] or not self.pageBuilders[key] then return end
+        self.pageQueued[key]=true
+        table.insert(self.pageQueue,key)
+        if self.pageWorker then return end
+        self.pageWorker=true
+        ctx:spawn('ui:pages',function(token)
+            while token.alive() and self.alive and #self.pageQueue>0 do
+                local nextKey=table.remove(self.pageQueue,1)
+                self.buildingPage=nextKey
+                local ok,err=pcall(self.pageBuilders[nextKey])
+                self.buildingPage=nil
+                if not token.alive() or not self.alive then break end
+                self.pageReady[nextKey]=ok
+                if not ok then
+                    self.lastError=tostring(err):sub(1,600)
+                    warn('[Vichop] Page could not open: '..nextKey)
+                end
+                self:resize();self:refresh()
+            end
+            self.pageWorker=false
+        end)
+    end
+    function self:selectPage(key)
+        local page=self.tabs[key]
+        if page then page:Select();self:loadPage(key) end
     end
     function self:resize()
         if not self.window then return end
@@ -72,6 +101,8 @@ function Options.new(ctx,hud,nectar,performance,ui)
     end
     function self:_build()
         self.initializing=true
+        ctx:wait(0)
+        if not self.alive or not ctx:alive() then return end
         self.library=ui.factory()
         local library=self.library
         local theme={};for k,v in pairs(library.Themes.Dark)do theme[k]=v end
@@ -110,6 +141,9 @@ function Options.new(ctx,hud,nectar,performance,ui)
         end
         if library.DropdownGui then library.DropdownGui.DisplayOrder=1200 end
         local function touch(control)
+            -- Spread Instance/layout work across frames on mobile executors.
+            ctx:wait(0)
+            if not self.alive or not ctx:alive() then error('Interface closed') end
             local frame=element(control)
             if frame and frame.UIElements and frame.UIElements.Main then
                 local main=frame.UIElements.Main
@@ -119,7 +153,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
         end
         local function tab(key,title,icon)
             local value=window:Tab({Title=title,Icon=icon,ShowTabTitle=false,Border=false})
-            self.tabs[key]=value;return value
+            self.tabs[key]=value;ctx:wait(0);return value
         end
         local room=ctx.connectRoom and tab('room','Room & accounts','users')or nil
         local overview=tab('overview','Overview','layout-dashboard')
@@ -141,30 +175,33 @@ function Options.new(ctx,hud,nectar,performance,ui)
             return self.controls[key]
         end
         if room then
-            room:Section({Title='ONE ROOM. ONE FLEET.',TextSize=12,TextTransparency=.4})
-            card(room,'roomInfo','Bring your accounts together','Enter the same room key on Main and every Searcher. Apply the profile to connect.')
-            self.controls.roomKey=touch(room:Input({Title='Room key',Desc='A shared name for your fleet. 3–64 characters.',Value=ctx.config.roomKey or '',Placeholder='e.g. my-hive',Callback=callback(function(value)ctx.config.roomKey=tostring(value)end)}))
-            dropdown(room,'role','Account role','Main fights reported targets. Searcher finds and reports.',{'Main account','Searcher · search only'},ctx.config.selectedRole=='searcher'and 'Searcher · search only'or 'Main account',function(value)
-                ctx.config.selectedRole=value=='Searcher · search only'and 'searcher'or 'killer'
-            end)
-            self.controls.connect=touch(room:Button({Title='Join room / apply role',Desc='Connect this account with the saved room and role.',Icon='log-in',Callback=function()
-                if not ctx:alive()then return end
-                local ok,message=ctx.connectRoom()
-                ctx.connectionMessage=message
-                change(self.controls.roomInfo,ok and 'Connected'or 'Could not connect',message)
-                self:refresh()
-            end}))
-            card(room,'peers','Accounts online','Join a room to see your fleet.')
+            self.pageBuilders.room=function()
+                room:Section({Title='ONE ROOM. ONE FLEET.',TextSize=12,TextTransparency=.4})
+                card(room,'roomInfo','Bring your accounts together','Enter the same room key on Main and every Searcher. Apply the profile to connect.')
+                self.controls.roomKey=touch(room:Input({Title='Room key',Desc='A shared name for your fleet. 3–64 characters.',Value=ctx.config.roomKey or '',Placeholder='e.g. my-hive',Callback=callback(function(value)ctx.config.roomKey=tostring(value)end)}))
+                dropdown(room,'role','Account role','Main fights reported targets. Searcher finds and reports.',{'Main account','Searcher · search only'},ctx.config.selectedRole=='searcher'and 'Searcher · search only'or 'Main account',function(value)
+                    ctx.config.selectedRole=value=='Searcher · search only'and 'searcher'or 'killer'
+                end)
+                self.controls.connect=touch(room:Button({Title='Join room / apply role',Desc='Connect this account with the saved room and role.',Icon='log-in',Callback=function()
+                    if not ctx:alive()then return end
+                    local ok,message=ctx.connectRoom()
+                    ctx.connectionMessage=message
+                    change(self.controls.roomInfo,ok and 'Connected'or 'Could not connect',message)
+                    self:refresh()
+                end}))
+                card(room,'peers','Accounts online','Join a room to see your fleet.')
+            end
         end
-        overview:Section({Title='YOUR OPERATIONS',TextSize=12,TextTransparency=.4})
-        card(overview,'status','Ready when you are','Your live status appears here.')
-        local metricGroup=not layout.compact and overview:Group()or overview
-        card(metricGroup,'kills','0','TOTAL KILLS')
-        if ctx.role~='searcher'then card(metricGroup,'stingers','0','STINGERS EARNED')end
-        card(overview,'session','Session at a glance','Your run is ready.')
-        for _,key in ipairs({'kills','stingers'})do
-            local frame=element(self.controls[key])
-            if frame and frame.UIElements.Title then frame.UIElements.Title.TextSize=32 end
+        self.pageBuilders.overview=function()
+            overview:Section({Title='YOUR OPERATIONS',TextSize=12,TextTransparency=.4})
+            card(overview,'status','Ready when you are','Your live status appears here.')
+            local metricGroup=not layout.compact and overview:Group()or overview
+            card(metricGroup,'kills','0','TOTAL KILLS')
+            if ctx.role~='searcher'then card(metricGroup,'stingers','0','STINGERS EARNED')end
+            card(overview,'session','Session at a glance','Your run is ready.')
+            for _,key in ipairs({'kills','stingers'})do
+                local frame=element(self.controls[key])
+                if frame and frame.UIElements.Title then frame.UIElements.Title.TextSize=32 end
         end
         local hero=element(self.controls.status)
         if hero and hero.UIElements.Title then hero.UIElements.Title.TextSize=24 end
@@ -180,86 +217,104 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 ctx:roomRPC({paused=not value,state=ctx.state})
             end
         end)
+        end
         if ctx.role~='searcher'then
-            combat:Section({Title='CHOOSE YOUR APPROACH',TextSize=12,TextTransparency=.4})
-            dropdown(combat,'mode','Combat style','Choose airborne safety or movement through the field.',{'Fly above','Walk in field'},labelFor(MODE,ctx.config.killMode,'Fly above'),function(value)
-                if MODE[value]then ctx.config.killMode=MODE[value]end
-            end)
-            toggle(combat,'dontHop',"Don't hop on Main",'Main waits for reports. Off lets Main search when no reported target is ready.',ctx.config.dontHop~=false,function(value)ctx.config.dontHop=value end)
-            card(combat,'combatInfo','Walk with purpose','Walking prioritizes Impale, Rage and Flame Fuel, avoids nearby spike warnings, then faces your ordinary flames while digging.')
-            card(combat,'equipment','Dark flames','Dark Scythe is required for dark-flame conversion. Other collectors still dig and collect tokens.')
-            windy:Section({Title='WINDY BEE',TextSize=12,TextTransparency=.4})
-            toggle(windy,'windyEnabled','Enable Windy','Main detects Windy, claims a hive, follows it and farms its loot.',ctx.config.windy.enabled,function(value)ctx.config.windy.enabled=value end)
-            dropdown(windy,'windyMin','Minimum level','Ignore lower-level targets.',(function()local a={}for i=1,25 do a[#a+1]=tostring(i)end return a end)(),tostring(ctx.config.windy.minLevel),function(value)ctx.config.windy.minLevel=tonumber(value)end)
-            dropdown(windy,'windyMax','Maximum level','Ignore higher-level targets.',(function()local a={}for i=1,25 do a[#a+1]=tostring(i)end return a end)(),tostring(ctx.config.windy.maxLevel),function(value)ctx.config.windy.maxLevel=tonumber(value)end)
-            dropdown(windy,'windyKills','Max kills per session','Stop after this many Windy kills.',{'1','3','5','10','25'},tostring(ctx.config.windy.maxKills),function(value)ctx.config.windy.maxKills=tonumber(value)end)
-            card(windy,'windyNote','Windy behavior','Uses the existing hive claim, bounded travel, walking field combat, token collection and reward tracking.')
-            sprout:Section({Title='SPROUTS',TextSize=12,TextTransparency=.4})
-            toggle(sprout,'sproutEnabled','Enable Sprout farming','Claim a hive, move to the sprout field, and farm the selected drops.',ctx.config.sprout.enabled,function(value)ctx.config.sprout.enabled=value end)
-            dropdown(sprout,'sproutRarity','Sprout rarities','Select multiple rarities to search for.',{'Common','Rare','Epic','Legendary','Supreme','Gummy'},ctx.config.sprout.selectedRarities or {'Rare'},function(value)ctx.config.sprout.selectedRarities=type(value)=='table'and value or {value};ctx.config.sprout.rarities={};for _,v in ipairs(ctx.config.sprout.selectedRarities)do ctx.config.sprout.rarities[v]=1 end end,true)
-            dropdown(sprout,'sproutDrop','Priority drops','Select multiple drops; order is preserved as priority.',{'Ticket','Magic Bean','Glitter','Field Dice','Stinger','Bitterberry','Neonberry'},ctx.config.sprout.selectedDrops or {'Ticket'},function(value)ctx.config.sprout.selectedDrops=type(value)=='table'and value or {value};ctx.config.sprout.priorityDrops={};for i,v in ipairs(ctx.config.sprout.selectedDrops)do ctx.config.sprout.priorityDrops[v]=i end end,true)
-            dropdown(sprout,'sproutSpeed','WalkSpeed','Walking speed during sprout farming.',{'70','80','90','100','110'},tostring(ctx.config.sprout.walkSpeed),function(value)ctx.config.sprout.walkSpeed=tonumber(value)end)
-            toggle(sprout,'sproutOnly','Only selected drops','Ignore every other token until the sprout stops producing drops.',ctx.config.sprout.onlyPriority,function(value)ctx.config.sprout.onlyPriority=value end)
-            card(sprout,'sproutNote','Priority list','Each rarity/drop click cycles priority 1 → 2 → 3. Rarity filters can be disabled without clearing priorities.')
-            mondo:Section({Title='MONDO CHICK',TextSize=12,TextTransparency=.4})
-            toggle(mondo,'mondoEnabled','Enable Mondo','Claim a hive, walk Mountain Top and farm safe combat tokens.',ctx.config.mondo.enabled,function(value)ctx.config.mondo.enabled=value end)
-            dropdown(mondo,'mondoMinutes','Mondo window','Only search during the first minutes of each hour.',{'5','10','15','20','30'},tostring(ctx.config.mondo.minutes),function(value)ctx.config.mondo.minutes=tonumber(value)end)
-            dropdown(mondo,'mondoSpeed','WalkSpeed','Walking speed during Mondo farming.',{'70','80','90','100','110'},tostring(ctx.config.mondo.walkSpeed),function(value)ctx.config.mondo.walkSpeed=tonumber(value)end)
-            toggle(mondo,'mondoTokens','Priority combat tokens','Impale, Precision, Crit, Flame Fuel and Rage are prioritized; hazards are avoided.',ctx.config.mondo.tokens~=false,function(value)ctx.config.mondo.tokens=value end)
-            card(mondo,'mondoNote','Mondo behavior','Flame Fuel is faced and dug with the equipped collector. Dark flame conversion still requires Dark Scythe.')
-            garden:Section({Title='YOUR NECTAR ROUTINE',TextSize=12,TextTransparency=.4})
-            local config=ctx.config.nectarSaving
-            toggle(garden,'nectar','Maintain nectar','Only the planter you choose is managed. Other planters stay untouched.',config.enabled,function(value)
-                config.enabled=value;if ctx.nectar then ctx.nectar.nextCheck=0 end
-            end)
-            dropdown(garden,'nectarType','Nectar','Choose the nectar to preserve.',nectar.names,config.nectar,function(value)
-                local fields=nectar.fields[value]
-                if not fields then return end
-                config.nectar=value
-                config.field=ui.pick(config.field,fields)
-                self.adjusting=true
-                self.controls.field:Refresh(fields)
-                self.controls.field:Select(config.field)
-                self.adjusting=false
-                if ctx.nectar then ctx.nectar.nextCheck=0 end
-            end)
-            dropdown(garden,'planter','Planters','Select multiple planter types to maintain.',nectar.planters,config.planters or {config.planter},function(value)
-                config.planters=type(value)=='table'and value or {value};config.planter=config.planters[1] or config.planter
-            end,true)
-            dropdown(garden,'field','Field','Only fields that give your selected nectar are shown.',nectar.fields[config.nectar],config.field,function(value)
-                config.field=ui.pick(value,nectar.fields[config.nectar],config.field)
-            end)
-            dropdown(garden,'harvest','Harvest when','The planter is replanted after a confirmed harvest.',{'2 hours or full growth','Every 2 hours','Full growth only'},labelFor(HARVEST,config.harvest,'2 hours or full growth'),function(value)
-                if HARVEST[value]then config.harvest=HARVEST[value]end
-            end)
-            card(garden,'nectarStatus','Garden status','Waiting for the next check.')
+            self.pageBuilders.combat=function()
+                combat:Section({Title='CHOOSE YOUR APPROACH',TextSize=12,TextTransparency=.4})
+                dropdown(combat,'mode','Combat style','Choose airborne safety or movement through the field.',{'Fly above','Walk in field'},labelFor(MODE,ctx.config.killMode,'Fly above'),function(value)
+                    if MODE[value]then ctx.config.killMode=MODE[value]end
+                end)
+                toggle(combat,'dontHop',"Don't hop on Main",'Main waits for reports. Off lets Main search when no reported target is ready.',ctx.config.dontHop~=false,function(value)ctx.config.dontHop=value end)
+                card(combat,'combatInfo','Walk with purpose','Walking prioritizes Impale, Rage and Flame Fuel, avoids nearby spike warnings, then faces your ordinary flames while digging.')
+                card(combat,'equipment','Dark flames','Dark Scythe is required for dark-flame conversion. Other collectors still dig and collect tokens.')
+            end
+            self.pageBuilders.windy=function()
+                windy:Section({Title='WINDY BEE',TextSize=12,TextTransparency=.4})
+                toggle(windy,'windyEnabled','Enable Windy','Main detects Windy, claims a hive, follows it and farms its loot.',ctx.config.windy.enabled,function(value)ctx.config.windy.enabled=value end)
+                dropdown(windy,'windyMin','Minimum level','Ignore lower-level targets.',(function()local a={}for i=1,25 do a[#a+1]=tostring(i)end return a end)(),tostring(ctx.config.windy.minLevel),function(value)ctx.config.windy.minLevel=tonumber(value)end)
+                dropdown(windy,'windyMax','Maximum level','Ignore higher-level targets.',(function()local a={}for i=1,25 do a[#a+1]=tostring(i)end return a end)(),tostring(ctx.config.windy.maxLevel),function(value)ctx.config.windy.maxLevel=tonumber(value)end)
+                dropdown(windy,'windyKills','Max kills per session','Stop after this many Windy kills.',{'1','3','5','10','25'},tostring(ctx.config.windy.maxKills),function(value)ctx.config.windy.maxKills=tonumber(value)end)
+                card(windy,'windyNote','Windy behavior','Uses the existing hive claim, bounded travel, walking field combat, token collection and reward tracking.')
+            end
+            self.pageBuilders.sprout=function()
+                sprout:Section({Title='SPROUTS',TextSize=12,TextTransparency=.4})
+                toggle(sprout,'sproutEnabled','Enable Sprout farming','Claim a hive, move to the sprout field, and farm the selected drops.',ctx.config.sprout.enabled,function(value)ctx.config.sprout.enabled=value end)
+                dropdown(sprout,'sproutRarity','Sprout rarities','Select multiple rarities to search for.',{'Common','Rare','Epic','Legendary','Supreme','Gummy'},ctx.config.sprout.selectedRarities or {'Rare'},function(value)ctx.config.sprout.selectedRarities=type(value)=='table'and value or {value};ctx.config.sprout.rarities={};for _,v in ipairs(ctx.config.sprout.selectedRarities)do ctx.config.sprout.rarities[v]=1 end end,true)
+                dropdown(sprout,'sproutDrop','Priority drops','Select multiple drops; order is preserved as priority.',{'Ticket','Magic Bean','Glitter','Field Dice','Stinger','Bitterberry','Neonberry'},ctx.config.sprout.selectedDrops or {'Ticket'},function(value)ctx.config.sprout.selectedDrops=type(value)=='table'and value or {value};ctx.config.sprout.priorityDrops={};for i,v in ipairs(ctx.config.sprout.selectedDrops)do ctx.config.sprout.priorityDrops[v]=i end end,true)
+                dropdown(sprout,'sproutSpeed','WalkSpeed','Walking speed during sprout farming.',{'70','80','90','100','110'},tostring(ctx.config.sprout.walkSpeed),function(value)ctx.config.sprout.walkSpeed=tonumber(value)end)
+                toggle(sprout,'sproutOnly','Only selected drops','Ignore every other token until the sprout stops producing drops.',ctx.config.sprout.onlyPriority,function(value)ctx.config.sprout.onlyPriority=value end)
+                card(sprout,'sproutNote','Priority list','Each rarity/drop click cycles priority 1 → 2 → 3. Rarity filters can be disabled without clearing priorities.')
+            end
+            self.pageBuilders.mondo=function()
+                mondo:Section({Title='MONDO CHICK',TextSize=12,TextTransparency=.4})
+                toggle(mondo,'mondoEnabled','Enable Mondo','Claim a hive, walk Mountain Top and farm safe combat tokens.',ctx.config.mondo.enabled,function(value)ctx.config.mondo.enabled=value end)
+                dropdown(mondo,'mondoMinutes','Mondo window','Only search during the first minutes of each hour.',{'5','10','15','20','30'},tostring(ctx.config.mondo.minutes),function(value)ctx.config.mondo.minutes=tonumber(value)end)
+                dropdown(mondo,'mondoSpeed','WalkSpeed','Walking speed during Mondo farming.',{'70','80','90','100','110'},tostring(ctx.config.mondo.walkSpeed),function(value)ctx.config.mondo.walkSpeed=tonumber(value)end)
+                toggle(mondo,'mondoTokens','Priority combat tokens','Impale, Precision, Crit, Flame Fuel and Rage are prioritized; hazards are avoided.',ctx.config.mondo.tokens~=false,function(value)ctx.config.mondo.tokens=value end)
+                card(mondo,'mondoNote','Mondo behavior','Flame Fuel is faced and dug with the equipped collector. Dark flame conversion still requires Dark Scythe.')
+            end
+            self.pageBuilders.nectar=function()
+                garden:Section({Title='YOUR NECTAR ROUTINE',TextSize=12,TextTransparency=.4})
+                local config=ctx.config.nectarSaving
+                toggle(garden,'nectar','Maintain nectar','Only the planter you choose is managed. Other planters stay untouched.',config.enabled,function(value)
+                    config.enabled=value;if ctx.nectar then ctx.nectar.nextCheck=0 end
+                end)
+                dropdown(garden,'nectarType','Nectar','Choose the nectar to preserve.',nectar.names,config.nectar,function(value)
+                    local fields=nectar.fields[value]
+                    if not fields then return end
+                    config.nectar=value
+                    config.field=ui.pick(config.field,fields)
+                    self.adjusting=true
+                    self.controls.field:Refresh(fields)
+                    self.controls.field:Select(config.field)
+                    self.adjusting=false
+                    if ctx.nectar then ctx.nectar.nextCheck=0 end
+                end)
+                dropdown(garden,'planter','Planters','Select multiple planter types to maintain.',nectar.planters,config.planters or {config.planter},function(value)
+                    config.planters=type(value)=='table'and value or {value};config.planter=config.planters[1] or config.planter
+                end,true)
+                dropdown(garden,'field','Field','Only fields that give your selected nectar are shown.',nectar.fields[config.nectar],config.field,function(value)
+                    config.field=ui.pick(value,nectar.fields[config.nectar],config.field)
+                end)
+                dropdown(garden,'harvest','Harvest when','The planter is replanted after a confirmed harvest.',{'2 hours or full growth','Every 2 hours','Full growth only'},labelFor(HARVEST,config.harvest,'2 hours or full growth'),function(value)
+                    if HARVEST[value]then config.harvest=HARVEST[value]end
+                end)
+                card(garden,'nectarStatus','Garden status','Waiting for the next check.')
+            end
         end
         local search=tab('search','Search settings','scan-search')
-        ctx.config.search=ctx.config.search or {minLevel=1,maxLevel=20,onlyGifted=false,maxInServer=5,hopDelay=4}
-        toggle(search,'saveFinds','Save finds and keep hopping','Off keeps the Searcher in the target server until Main arrives, for up to 60 seconds.',ctx.config.saveFinds~=false,function(value)ctx.config.saveFinds=value end)
-        toggle(search,'sharedSearch',"Use Main's search settings",'Searchers follow the room settings published by Main. Turn off for local filters.',ctx.config.useMainSettings~=false,function(value)ctx.config.useMainSettings=value end)
-        local function shared(key,value)ctx.config.search[key]=value;ctx.roomSettingsDirty=true end
-        toggle(search,'gifted','Only gifted Vicious Bees','Report only a target positively identified as gifted.',ctx.config.search.onlyGifted,function(value)shared('onlyGifted',value)end)
-        local levels={};for i=1,20 do levels[#levels+1]=tostring(i)end
-        dropdown(search,'minLevel','Minimum level','Lower bound for reported targets.',levels,tostring(ctx.config.search.minLevel),function(value)
-            local level=tonumber(value);if level then shared('minLevel',level);if ctx.config.search.maxLevel<level then shared('maxLevel',level);self.controls.maxLevel:Select(tostring(level))end end
-        end)
-        dropdown(search,'maxLevel','Maximum level','Upper bound for reported targets.',levels,tostring(ctx.config.search.maxLevel),function(value)
-            local level=tonumber(value);if level then shared('maxLevel',level);if ctx.config.search.minLevel>level then shared('minLevel',level);self.controls.minLevel:Select(tostring(level))end end
-        end)
-        dropdown(search,'population','Max in server','Prepare destinations below this player count.',{'2','3','4','5','6'},tostring(ctx.config.search.maxInServer),function(value)local n=tonumber(value);if n then shared('maxInServer',n)end end)
-        dropdown(search,'hopDelay','Hop delay','Minimum seconds in an arrival context before the next hop.',{'4','5','6','8','10','15','20','30'},tostring(ctx.config.search.hopDelay),function(value)local n=tonumber(value);if n then shared('hopDelay',n)end end)
-        card(search,'searchNote','Room settings','Main publishes these filters to its room. Local Searcher overrides stay on this account.')
-        system:Section({Title='BUILT FOR LONG RUNS',TextSize=12,TextTransparency=.4})
-        toggle(system,'quality','AFK low quality','Simplified materials, hidden bee visuals, quiet audio and fewer cosmetic effects.',ctx.config.lowQuality~=false,function(value)
-            ctx.config.lowQuality=value;performance:apply(value)
-        end)
-        dropdown(system,'fps','Frame limit','Lower frame limits reduce rendering work while the game stays active.',{'20 FPS','30 FPS','45 FPS','60 FPS'},tostring(tonumber(ctx.config.fpsLimit)or 30)..' FPS',function(value)
-            local fps=tonumber(tostring(value):match('^(%d+)'))
-            if fps and (fps==20 or fps==30 or fps==45 or fps==60)then ctx.config.fpsLimit=fps;if ctx.config.lowQuality~=false and type(setfpscap)=='function'then pcall(setfpscap,fps)end end
-        end)
-        card(system,'saved','Preferences','Saved automatically on this Roblox account.')
-        card(system,'about','Made for the long run','Clear controls. Quiet automation.\nInterface: WindUI · Footagesus · MIT')
+        self.pageBuilders.search=function()
+            ctx.config.search=ctx.config.search or {minLevel=1,maxLevel=20,onlyGifted=false,maxInServer=5,hopDelay=4}
+            toggle(search,'saveFinds','Save finds and keep hopping','Off keeps the Searcher in the target server until Main arrives, for up to 60 seconds.',ctx.config.saveFinds~=false,function(value)ctx.config.saveFinds=value end)
+            toggle(search,'sharedSearch',"Use Main's search settings",'Searchers follow the room settings published by Main. Turn off for local filters.',ctx.config.useMainSettings~=false,function(value)ctx.config.useMainSettings=value end)
+            local function shared(key,value)ctx.config.search[key]=value;ctx.roomSettingsDirty=true end
+            toggle(search,'gifted','Only gifted Vicious Bees','Report only a target positively identified as gifted.',ctx.config.search.onlyGifted,function(value)shared('onlyGifted',value)end)
+            local levels={};for i=1,20 do levels[#levels+1]=tostring(i)end
+            dropdown(search,'minLevel','Minimum level','Lower bound for reported targets.',levels,tostring(ctx.config.search.minLevel),function(value)
+                local level=tonumber(value);if level then shared('minLevel',level);if ctx.config.search.maxLevel<level then shared('maxLevel',level);self.controls.maxLevel:Select(tostring(level))end end
+            end)
+            dropdown(search,'maxLevel','Maximum level','Upper bound for reported targets.',levels,tostring(ctx.config.search.maxLevel),function(value)
+                local level=tonumber(value);if level then shared('maxLevel',level);if ctx.config.search.minLevel>level then shared('minLevel',level);self.controls.minLevel:Select(tostring(level))end end
+            end)
+            dropdown(search,'population','Max in server','Prepare destinations below this player count.',{'2','3','4','5','6'},tostring(ctx.config.search.maxInServer),function(value)local n=tonumber(value);if n then shared('maxInServer',n)end end)
+            dropdown(search,'hopDelay','Hop delay','Minimum seconds in an arrival context before the next hop.',{'4','5','6','8','10','15','20','30'},tostring(ctx.config.search.hopDelay),function(value)local n=tonumber(value);if n then shared('hopDelay',n)end end)
+            card(search,'searchNote','Room settings','Main publishes these filters to its room. Local Searcher overrides stay on this account.')
+        end
+        self.pageBuilders.performance=function()
+            system:Section({Title='BUILT FOR LONG RUNS',TextSize=12,TextTransparency=.4})
+            toggle(system,'autoRejoin','Auto rejoin','Retry after a connection error while Roblox and the executor are still running.',ctx.config.autoRejoin~=false,function(value)
+                ctx.config.autoRejoin=value
+            end)
+            toggle(system,'quality','AFK low quality','Simplified materials, hidden bee visuals, quiet audio and fewer cosmetic effects.',ctx.config.lowQuality~=false,function(value)
+                ctx.config.lowQuality=value;performance:apply(value)
+            end)
+            dropdown(system,'fps','Frame limit','Lower frame limits reduce rendering work while the game stays active.',{'20 FPS','30 FPS','45 FPS','60 FPS'},tostring(tonumber(ctx.config.fpsLimit)or 30)..' FPS',function(value)
+                local fps=tonumber(tostring(value):match('^(%d+)'))
+                if fps and (fps==20 or fps==30 or fps==45 or fps==60)then ctx.config.fpsLimit=fps;if ctx.config.lowQuality~=false and type(setfpscap)=='function'then pcall(setfpscap,fps)end end
+            end)
+            card(system,'saved','Preferences','Saved automatically on this Roblox account.')
+            card(system,'about','Made for the long run','Clear controls. Quiet automation.\nInterface: WindUI · Footagesus · MIT')
+        end
         self.compactTabs=Instance.new('ScrollingFrame')
         self.compactTabs.Name='VichopPages';self.compactTabs.Position=UDim2.fromOffset(12,56)
         self.compactTabs.Size=UDim2.new(1,-24,0,48);self.compactTabs.BackgroundTransparency=1
@@ -277,13 +332,18 @@ function Options.new(ctx,hud,nectar,performance,ui)
                 button.TextColor3=theme.Text;button.BackgroundColor3=theme.ElementBackground;button.BorderSizePixel=0
                 button.Parent=self.compactTabs
                 local corner=Instance.new('UICorner');corner.CornerRadius=UDim.new(0,10);corner.Parent=button
-                ctx:connect('ui:page:'..key,button.Activated,function()page:Select()end)
+                ctx:connect('ui:page:'..key,button.Activated,function()self:selectPage(key)end)
             end
         end
         self:resize()
         local camera=workspace.CurrentCamera
         if camera then ctx:connect('ui:viewport',camera:GetPropertyChangedSignal('ViewportSize'),function()self:resize()end)end
-        if room and not ctx.config.unifiedConnected then room:Select()else overview:Select()end
+        window.TabModule:OnChange(function(index)
+            window.CurrentTab=index
+            for key,page in pairs(self.tabs) do if page.Index==index then self:loadPage(key);break end end
+        end)
+        self.initializing=false
+        self:selectPage(room and not ctx.config.unifiedConnected and 'room' or 'overview')
         window:OnClose(function()if ctx:alive()and hud.window then hud.window.Visible=true end end)
         self.initializing=false;self:refresh()
         hud.window.Visible=false
@@ -326,7 +386,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
     end
     function self:destroy()
         if not self.alive then return end;self.alive=false
-        ctx:cancel('ui:open');ctx:disconnect('ui:viewport')
+        ctx:cancel('ui:open');ctx:cancel('ui:pages');ctx:disconnect('ui:viewport')
         for key in pairs(self.tabs)do ctx:disconnect('ui:page:'..key)end
         if self.library then self.library.Creator.DisconnectAll()end
         if self.window then self.window:Destroy()end

@@ -286,11 +286,28 @@ function Core.new(role)
     end
     function ctx:watchDisconnect(callback)
         local gui = services.GuiService
-        self:connect("connection:error", gui.ErrorMessageChanged, function()
+        local function check()
+            if config.autoRejoin == false or self.tasks["connection:recover"] then return end
             local ok, message = pcall(gui.GetErrorMessage, gui)
-            if not ok or type(message) ~= "string" or message == "" or self.teleporting
-                or self.tasks["connection:recover"] then return end
+            local disconnected = ok and type(message) == "string" and message ~= ""
+            -- The native connection prompt may appear without ErrorMessageChanged,
+            -- including localized Error 2 dialogs during a failed transition.
+            local coreGui = services.CoreGui
+            local prompts = coreGui and coreGui:FindFirstChild("RobloxPromptGui")
+            local overlay = prompts and prompts:FindFirstChild("promptOverlay")
+            local prompt = overlay and overlay:FindFirstChild("ErrorPrompt")
+            if prompt and prompt.Visible and overlay.Visible and prompts.Enabled then disconnected = true end
+            if not disconnected then return end
+            self.teleporting = false
+            self:cancel("teleport:watchdog")
             self:spawn("connection:recover", callback)
+        end
+        self:connect("connection:error", gui.ErrorMessageChanged, check)
+        self:spawn("connection:watch", function(token)
+            while token.alive() do
+                check()
+                self:wait(1)
+            end
         end)
     end
     function ctx:readyForTeleport()
@@ -322,7 +339,14 @@ function Core.new(role)
             return false, {reason = "retry_backoff", result = self.teleportFailure and self.teleportFailure.result,
                 retryDelay = self.teleportRetryAt - os.clock()}
         end
-        local ready, notReadyReason = self:readyForTeleport()
+        -- A disconnected or failed-loading character cannot satisfy normal
+        -- arrival gates. Recovery still uses the same resume/continuation path.
+        local ready, notReadyReason
+        if type(data) == "table" and data.rejoin == true then
+            ready = player ~= nil and game.PlaceId == 1537690962
+        else
+            ready, notReadyReason = self:readyForTeleport()
+        end
         if not ready then return false, {reason = "not_ready", detail = notReadyReason, retryDelay = 0.25} end
         -- Native executor HTTP callbacks can still be pending after our logical
         -- timeout. Do not destroy their Lua state mid-request during teleport.
