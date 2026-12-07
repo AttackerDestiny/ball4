@@ -4,6 +4,9 @@ local function scenario(options)
     options = options or {}
     local now, queue, calls, hops, rpcCounts = 0, {}, {}, {}, {}
     local ctx = {active = true, tasks = {}, config = options.config or {}, services = {}, player = {}, jobId = "current"}
+    ctx.services.Players = {GetPlayers = function()
+        local players = {};for i=1,(options.population or 4)do players[i]={}end;return players
+    end}
     local watcher = {
         ready = function() return not options.noMonsters end,
         get = function() if options.target then return {}, {}, 5 end end,
@@ -182,6 +185,41 @@ test("a returned previous server is explicitly retired instead of appearing as a
         end
     end})
     assert(#calls == 2 and #hops == 1 and hops[1].destination == "next")
+end)
+
+test("unexpected arrival acquires its actual server without borrowing another destination's token", function()
+    local calls,hops=scenario({target=true,resume={expectedJobId='old-destination',reservationToken='old-token',previousJobId='previous'},
+        rpc=function(operation,args)
+            if operation=='allocate'then
+                assert(args.jobId=='current' and not args.skipCurrent and args.reservationToken==nil)
+            end
+        end,
+    })
+    assert(#hops==1 and calls[2].operation=='publish')
+    assert(calls[2].args.jobId=='current' and calls[2].args.reservationToken=='current-lease')
+end)
+
+test("a live find with an open slot is claimable without waiting for the searcher's teleport", function()
+    local calls=scenario({target=true})
+    assert(calls[2].operation=='publish' and calls[2].args.hold==true)
+    local full=scenario({target=true,population=6})
+    assert(full[2].operation=='publish' and full[2].args.hold==false)
+end)
+
+test("a conflicting actual server still skips publication and safely leaves",function()
+    local calls,hops=scenario({target=true,resume={expectedJobId='old-destination',reservationToken='old-token'},
+        rpc=function(operation,args,count)
+            if operation=='allocate'and count==1 then
+                assert(not args.skipCurrent and args.reservationToken==nil)
+                return {ok=false,error='reservation_lost'}
+            elseif operation=='allocate'and count==2 then
+                assert(args.skipCurrent and args.reservationToken==nil)
+                return {ok=true,jobId='next',token='prepared-lease',expiresAt=1120,currentAccepted=false}
+            end
+        end,
+    })
+    assert(#hops==1)
+    for _,call in ipairs(calls)do assert(call.operation~='publish')end
 end)
 
 print("Passed " .. count .. " searcher behavior tests")

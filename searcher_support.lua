@@ -18291,7 +18291,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
             card(overview,'session','Session at a glance','Your run is ready.')
             if ctx.role~='searcher' then
                 self.controls.resetSession=touch(overview:Button({
-                    Title='Reset session',Desc='Reset session kills, stingers and timer. Lifetime totals stay saved.',Icon='rotate-ccw',
+                    Title='Reset session',Desc='Clear total and session kills, stingers, gifted kills and the timer.',Icon='rotate-ccw',
                     Callback=function()
                         if not self.alive or not ctx:alive() or self.resetting then return end
                         local runtime=application and application.runtime or ctx
@@ -18665,7 +18665,10 @@ local state = {
     preparing = false, refilling = false, allocationAt = 0, allocationFailures = 0,
     publishId = ctx:id(), publishAt = 0, readyAt = nil, startedAt = os.clock(),
     renewedAt = os.clock(), departed = false, teleportAttempts = 0,
-    skipCurrent = type(resume.expectedJobId) == "string" and resume.expectedJobId ~= game.JobId,
+    -- A stale continuation or a redirected teleport must not disable scanning
+    -- every subsequent arrival. Acquire the actual server without the old
+    -- token; the allocator still rejects visits, occupied leases and targets.
+    skipCurrent = false,
 }
 ctx.searcher = state
 local scanSeconds = math.clamp(tonumber(ctx.config.scanSeconds) or 1, 0.5, 10)
@@ -18875,7 +18878,9 @@ local function step()
         ctx:setStatus("SPAWNED", "Live Vicious Bee found")
         local result, err = ctx:rpc("publish", {
             requestId = state.publishId, jobId = game.JobId, reservationToken = state.currentToken, level = level,
-            gifted=filters.gifted(model),hold=ctx.config.saveFinds==false and #ctx.services.Players:GetPlayers()<6,
+            -- An open player slot lets Main claim immediately even if this
+            -- phone's next teleport or loading state stalls afterward.
+            gifted=filters.gifted(model),hold=#ctx.services.Players:GetPlayers()<6,
         })
         if not ctx:alive() then return end
         if result and result.ok then

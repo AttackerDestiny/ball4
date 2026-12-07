@@ -58,3 +58,11 @@ Focused Lua simulations cover page selection/caching, early-loading reconnect, l
 ## Reset session
 
 Main's Overview includes **Reset session**. It clears total and session kills, stingers, gifted kills and the elapsed-time clock, and saves a new session ID. The large kill and stinger cards update to zero immediately. Recorded kill IDs are retained so an old outcome replay cannot restore the cleared counters. An active hunt continues and its next result belongs to the new session. If an outcome is still being saved or a server transition is in progress, the button asks the user to wait. A failed file save leaves the displayed counters unchanged.
+
+## Searcher arrival and target handoff
+
+An unexpected server arrival now requests a reservation for its actual JobId without using the expected destination's token. The backend still rejects another device's reservation, recent visits and active targets. Only an actual refusal makes the Searcher skip that server. Previously, an expected/actual JobId mismatch disabled publication for the whole arrival, even if a live Vicious Bee was present.
+
+When the target server has fewer than six players, publication makes the find immediately claimable by Main. Searcher departure is still required before a full server becomes claimable. This prevents a stalled Searcher teleport from hiding a reported find until it expires. The selected save/hold setting still controls whether the Searcher waits for Main or keeps hopping.
+
+The live backend showed destination allocations continuing with very few accepted arrivals, plus a level-six find expiring without a departure or claim. Destination receipts covered twenty minutes; accepted visit records are retained for ten minutes. These observations motivated the changes, but no Roblox client was connected for a direct runtime probe. Focused controller and room tests cover reservation conflicts and claiming before departure when a slot is open.
