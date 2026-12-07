@@ -7,17 +7,18 @@ function Session.reset(ctx, stats)
     local nextStats = {}
     for key, value in pairs(stats) do nextStats[key] = value end
     nextStats.sessionKills, nextStats.sessionStingers, nextStats.sessionGiftedKills = 0, 0, 0
+    nextStats.totalKills, nextStats.totalStingers, nextStats.giftedKills = 0, 0, 0
     nextStats.startedAt = os.time()
     nextStats.sessionStartedAt = nextStats.startedAt
     nextStats.sessionId, nextStats.updatedAt = ctx:id(), nextStats.startedAt
     nextStats.lastResult = "Session reset"
     -- Save before updating the shared table used by the controller and HUD.
-    -- Keep lifetime totals and countedEvents so old receipts stay counted.
+    -- Keep countedEvents so old receipts cannot restore cleared counters.
     if not ctx:writeJson("vichop_stats.json", nextStats) then
-        return false, "Could not save the reset. Session counters are unchanged."
+        return false, "Could not save the reset. Counters are unchanged."
     end
     for key, value in pairs(nextStats) do stats[key] = value end
-    return true, "Session reset · lifetime totals kept."
+    return true, "Total and session kills, stingers and timer reset."
 end
 
 return Session

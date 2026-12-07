@@ -20,14 +20,15 @@ end
 local count=0
 local function test(name,fn)fn();count=count+1;print('ok '..count..' - '..name)end
 
-test('session reset saves zero session counters and a new timer while keeping lifetime totals',function()
+test('session reset clears total and session counters and saves a new timer',function()
     local f=fixture();local counted=f.stats.countedEvents
     assert(Session.reset(f.ctx,f.stats))
     assert(f.stats.sessionKills==0 and f.stats.sessionStingers==0 and f.stats.sessionGiftedKills==0)
-    assert(f.stats.totalKills==20 and f.stats.totalStingers==100 and f.stats.giftedKills==3)
+    assert(f.stats.totalKills==0 and f.stats.totalStingers==0 and f.stats.giftedKills==0)
     assert(f.stats.startedAt==2000 and f.stats.sessionStartedAt==2000 and f.stats.updatedAt==2000)
     assert(f.stats.sessionId=='new-session' and f.ctx.saved.sessionId=='new-session')
     assert(f.ctx.saved.sessionKills==0 and f.ctx.saved.startedAt==2000)
+    assert(f.ctx.saved.totalKills==0 and f.ctx.saved.totalStingers==0 and f.ctx.saved.giftedKills==0)
     assert(f.stats.countedEvents==counted and f.stats.lastKillEventId=='previous')
 end)
 test('failed persistence leaves every live counter and the old session intact',function()
@@ -35,6 +36,7 @@ test('failed persistence leaves every live counter and the old session intact',f
     local ok,message=Session.reset(f.ctx,f.stats)
     assert(not ok and message:find('Could not save',1,true))
     assert(f.stats.sessionKills==5 and f.stats.sessionStingers==25 and f.stats.sessionGiftedKills==1)
+    assert(f.stats.totalKills==20 and f.stats.totalStingers==100 and f.stats.giftedKills==3)
     assert(f.stats.startedAt==1000 and f.stats.sessionId=='old-session')
 end)
 test('pending outcomes and server transitions are preserved without resetting',function()
@@ -48,10 +50,10 @@ test('a reset keeps an active hunt and its new result counts once in the new ses
     local f=fixture();local claim={eventId='next'};f.ctx.currentClaim=claim
     assert(Session.reset(f.ctx,f.stats));assert(f.ctx.currentClaim==claim)
     assert(f.record({status='killed',eventId='previous',stingers=5,gifted=true,rewardKnown=true}))
-    assert(f.stats.totalKills==20 and f.stats.sessionKills==0 and f.stats.sessionStingers==0)
+    assert(f.stats.totalKills==0 and f.stats.totalStingers==0 and f.stats.sessionKills==0 and f.stats.sessionStingers==0)
     local nextOutcome={status='killed',eventId='next',stingers=8,gifted=true,rewardKnown=true}
     assert(f.record(nextOutcome));assert(f.record(nextOutcome))
-    assert(f.stats.totalKills==21 and f.stats.totalStingers==108 and f.stats.giftedKills==4)
+    assert(f.stats.totalKills==1 and f.stats.totalStingers==8 and f.stats.giftedKills==1)
     assert(f.stats.sessionKills==1 and f.stats.sessionStingers==8 and f.stats.sessionGiftedKills==1)
 end)
 print('Passed '..count..' session statistics checks')

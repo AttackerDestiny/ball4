@@ -57,4 +57,4 @@ Focused Lua simulations cover page selection/caching, early-loading reconnect, l
 
 ## Reset session
 
-Main's Overview includes **Reset session**. It clears session kills, session stingers, session gifted kills and the elapsed-time clock, and saves a new session ID. Lifetime totals and recorded kill IDs are retained, so an old outcome replay cannot count twice after a reset. An active hunt continues and its next result belongs to the new session. If an outcome is still being saved or a server transition is in progress, the button asks the user to wait. A failed file save leaves the displayed counters unchanged.
+Main's Overview includes **Reset session**. It clears total and session kills, stingers, gifted kills and the elapsed-time clock, and saves a new session ID. The large kill and stinger cards update to zero immediately. Recorded kill IDs are retained so an old outcome replay cannot restore the cleared counters. An active hunt continues and its next result belongs to the new session. If an outcome is still being saved or a server transition is in progress, the button asks the user to wait. A failed file save leaves the displayed counters unchanged.

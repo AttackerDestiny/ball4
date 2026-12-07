@@ -201,7 +201,7 @@ function Options.new(ctx,hud,nectar,performance,ui)
             card(overview,'session','Session at a glance','Your run is ready.')
             if ctx.role~='searcher' then
                 self.controls.resetSession=touch(overview:Button({
-                    Title='Reset session',Desc='Reset session kills, stingers and timer. Lifetime totals stay saved.',Icon='rotate-ccw',
+                    Title='Reset session',Desc='Clear total and session kills, stingers, gifted kills and the timer.',Icon='rotate-ccw',
                     Callback=function()
                         if not self.alive or not ctx:alive() or self.resetting then return end
                         local runtime=application and application.runtime or ctx

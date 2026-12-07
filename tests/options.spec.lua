@@ -1,5 +1,6 @@
 local Nectar=assert(loadfile('src/shared/nectar.lua'))()
 local Interface=assert(loadfile('src/shared/interface.lua'))()
+local Session=assert(loadfile('src/shared/session.lua'))()
 local function fixture(role,application)
  local ctx={role=role or 'killer',config={killMode='fly',nectarSaving={enabled=false,nectar='Comforting',planter='Paper',field='Dandelion Field',harvest='either'}},events={},saves=0,tasks={},cleanups={}}
  if application then ctx.env={__VICHOP_APPLICATION=application} end
@@ -43,7 +44,7 @@ local function fixture(role,application)
  local perf={apply=function(self,v)self.value=v end}
  local hud={window={Visible=true},state='PAUSED',detail='Ready',stats={totalKills=5,totalStingers=13},startedAt=os.time()}
  local o=options.new(ctx,hud,Nectar,perf,{factory=function()calls=calls+1;return library end,layout=Interface.layout,pick=Interface.pick})
- return {ui=o,ctx=ctx,perf=perf,library=library,wnd=wnd,viewport=viewport,calls=function()return calls end,disconnects=function()return disconnects end}
+ return {ui=o,ctx=ctx,hud=hud,perf=perf,library=library,wnd=wnd,viewport=viewport,calls=function()return calls end,disconnects=function()return disconnects end}
 end
 local n=0;local function test(name,fn)fn();n=n+1;print('ok '..n..' - '..name)end
 test('library is lazy and repeated opening uses one window',function()
@@ -89,12 +90,17 @@ test('opening builds the visible page, while sidebar selection builds and caches
  f.ui:selectPage('windy');f.ui:open()
  assert(f.ui.controls.windyMin==control and f.calls()==1)
 end)
-test('reset session button delegates to this account and refreshes session values',function()
+test('reset session button immediately clears the displayed totals and persists the reset',function()
  local f=fixture();local resets=0
- f.ctx.resetSession=function()resets=resets+1;return true,'Session reset' end
+ f.ctx.id=function()return 'new-session' end
+ f.ctx.writeJson=function(_,path,stats)assert(path=='vichop_stats.json');f.savedStats=stats;return true end
+ f.ctx.resetSession=function(self)resets=resets+1;return Session.reset(self,f.hud.stats) end
  f.ui:open();assert(f.ui.controls.resetSession)
+ assert(f.ui.controls.kills.ParagraphFrame.title=='5' and f.ui.controls.stingers.ParagraphFrame.title=='13')
  f.ui.controls.resetSession.config.Callback()
- assert(resets==1 and f.ui.controls.resetSession.ButtonFrame.desc=='Session reset')
+ assert(resets==1 and f.ui.controls.resetSession.ButtonFrame.desc:find('timer reset',1,true))
+ assert(f.ui.controls.kills.ParagraphFrame.title=='0' and f.ui.controls.stingers.ParagraphFrame.title=='0')
+ assert(f.savedStats.totalKills==0 and f.savedStats.totalStingers==0)
  f.ui:destroy();f.ui.controls.resetSession.config.Callback();assert(resets==1)
 end)
 test('unified reset uses its active Main runtime and handles an unconnected profile',function()
